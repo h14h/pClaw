@@ -7,3 +7,4 @@ sites/pages/dist/
 sites/pages/.astro/
 sites/pages/src/content/pages/*
 !sites/pages/src/content/pages/.gitkeep
+.deployed-rev
