@@ -85,16 +85,17 @@ async function loadBrand(name) {
   return { ...BRAND, key: name, dir };
 }
 
-async function loadConfig() {
+async function loadConfig({ needsBrand = true } = {}) {
   const { configPath, fileCfg } = readConfigFile();
-  const brand = await loadBrand(process.env.PAGES_BRAND || fileCfg.brand);
+  // Only `setup` runs without one: installing dependencies doesn't depend on the brand.
+  const brand = needsBrand ? await loadBrand(process.env.PAGES_BRAND || fileCfg.brand) : undefined;
 
   const userCode = String(process.env.PAGES_CODE || fileCfg.userCode || fileCfg.code || "local")
     .trim()
     .replace(/^\/+|\/+$/g, "");
 
   const siteUrl = String(
-    process.env.PAGES_SITE_URL || process.env.PAGES_SITE || fileCfg.siteUrl || `https://${brand.host}`,
+    process.env.PAGES_SITE_URL || process.env.PAGES_SITE || fileCfg.siteUrl || (brand ? `https://${brand.host}` : ""),
   )
     .trim()
     .replace(/\/+$/, "");
@@ -1339,7 +1340,7 @@ async function main() {
     cmdServeInternal(rest);
     return;
   }
-  const cfg = await loadConfig();
+  const cfg = await loadConfig({ needsBrand: cmd !== "setup" });
   switch (cmd) {
     case "setup":
       cmdSetup(cfg);

@@ -47,6 +47,9 @@ test("page voice prints the brand's voice; an unknown brand names the ones there
 	const unknown = spawnSync("page", ["list"], { env: { ...process.env, ...pagesEnv("/w", "/pages", "nope"), PAGES_CONFIG: "/nonexistent" }, encoding: "utf8" });
 	assert.equal(unknown.status, 1);
 	assert.match(unknown.stderr, /Unknown brand "nope".*one of: grug, pinchy/);
+	// setup only installs dependencies, so it needs no brand; everything else does.
+	const cli = read("sites/pages/bin/page.mjs");
+	assert.match(cli, /await loadConfig\(\{ needsBrand: cmd !== "setup" \}\)/);
 });
 
 test("without AVX2, astro loads its WebAssembly compiler: the preload hides only the native binary", () => {
