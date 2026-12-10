@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai/models";
 import type { Agent } from "../agent.ts";
-import { type Config, saveConfig } from "../config.ts";
+import { type Config, saveConfig, saveModelChoice } from "../config.ts";
 import type { WorkerOptions } from "../extensions/workers.ts";
 import { MUSE, MUSE_THINKING_LEVELS, museModels } from "../muse.ts";
 import { profileFor, writeProfile } from "../profiles.ts";
@@ -14,7 +14,8 @@ import type { ModelInfo, ModelOption, ModelsUpdate, SearchUpdate, Settings } fro
 export class SettingsError extends Error {}
 
 /**
- * What the settings page reads and writes. Model and search changes go to config.json and take effect on the next
+ * What the settings page reads and writes. Model changes go to the shared model choice (profiles/active.json), which
+ * every bot reads; search changes go to this bot's config.json. Both take effect on the next
  * request: the front model by reconfiguring every conversation, the worker model by updating the options each pi run
  * reads, search through the environment the next search and the next worker read.
  */
@@ -75,12 +76,12 @@ export function settingsApi(options: { agent: Agent; config: Config; models: Mod
 			await agent.setModel(front, context);
 			Object.assign(config, { profile: name, provider: front.provider, model: front.model, thinkingLevel: front.thinkingLevel });
 			workers.piFallback = { provider: front.provider, model: front.model };
-			saveConfig({ profile: name });
+			saveModelChoice({ profile: name });
 		}
 		if (worker !== undefined) {
 			Object.assign(workers, { provider: worker.provider, model: worker.model, thinkingLevel: worker.thinkingLevel });
 			Object.assign(config, { workerProvider: worker.provider, workerModel: worker.model, workerThinkingLevel: worker.thinkingLevel });
-			saveConfig({ workerProvider: worker.provider, workerModel: worker.model, workerThinkingLevel: worker.thinkingLevel });
+			saveModelChoice({ workerProvider: worker.provider, workerModel: worker.model, workerThinkingLevel: worker.thinkingLevel });
 		}
 		return get();
 	}

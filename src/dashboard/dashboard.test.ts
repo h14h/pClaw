@@ -10,7 +10,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { openAgent } from "../agent.ts";
-import { type Config, defaults } from "../config.ts";
+import { type Config, defaults, readModelChoice } from "../config.ts";
 import { Notes } from "../extensions/notes.ts";
 import type { WorkerOptions } from "../extensions/workers.ts";
 import { publishPage } from "../pages.ts";
@@ -25,6 +25,7 @@ let dir: string;
 before(async () => {
 	// The settings checks save to config.json; `pnpm test` points that at a temporary folder.
 	assert.ok(process.env.PCLAW_HOME, "Run this through `pnpm test`: it saves settings, and would change your real ones.");
+	assert.ok(process.env.PCLAW_MODEL_CHOICE, "Run this through `pnpm test`: it saves the model choice every bot shares.");
 	dir = await mkdtemp(join(tmpdir(), "pclaw-dashboard-"));
 });
 after(async () => {
@@ -190,6 +191,8 @@ test("the dashboard API shows the timeline, held replies, workers, and their tra
 		const changed = await put("/api/settings/models", { worker: { provider: "xai", model: "grok-4.5", thinkingLevel: "low" } });
 		assert.equal(((await changed.json()) as Settings).worker.model, "grok-4.5");
 		assert.equal(workers.model, "grok-4.5");
+		// The worker model is one choice for every bot: it lands in the shared file, not this bot's config.json.
+		assert.deepEqual(readModelChoice(), { workerProvider: "xai", workerModel: "grok-4.5", workerThinkingLevel: "low" });
 		const bad = await put("/api/settings/models", { worker: { provider: "xai", model: "grok-4.5", thinkingLevel: "ludicrous" } });
 		assert.equal(bad.status, 400);
 

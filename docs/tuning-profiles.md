@@ -17,7 +17,7 @@ pnpm profiles new gpt-6.1-terra --from muse-spark-1.3 --provider openai-codex --
 pnpm evals gpt-6.1-terra
 ```
 
-That's a copy of the source profile with a different model, and no code changes. If the provider needs signing in: `PCLAW_PROFILE=<name> pnpm pclaw login`. To make it what Discord runs: `pnpm profiles use <name>`, then restart pclaw.
+That's a copy of the source profile with a different model, and no code changes. If the provider needs signing in: `PCLAW_PROFILE=<name> pnpm pclaw login`. To make it what every bot runs: `pnpm profiles use <name>` (it writes `profiles/active.json`, the one model choice all bots share), then restart pclaw; Grug picks it up when it's deployed.
 
 ## Evals
 

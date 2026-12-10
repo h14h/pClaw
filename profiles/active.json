@@ -1,0 +1,6 @@
+{
+	"profile": "muse-ember-1.1",
+	"workerProvider": "muse",
+	"workerModel": "muse-wonder-full-1.0",
+	"workerThinkingLevel": "high"
+}

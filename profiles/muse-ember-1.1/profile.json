@@ -3,7 +3,7 @@
 		"t3_*"
 	],
 	"toolDescriptions": {},
-	"thinkingLevel": "medium",
+	"thinkingLevel": "high",
 	"provider": "meta",
 	"model": "muse-ember-1.1",
 	"catalogBase": "muse-ember-1.0"

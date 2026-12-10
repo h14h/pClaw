@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { loadProfile } from "./profiles.ts";
 import type { ServiceId } from "./search.ts";
@@ -326,6 +327,33 @@ function readStored(): StoredConfig {
 	return JSON.parse(readFileSync(paths.config, "utf8")) as StoredConfig;
 }
 
+/**
+ * Which model every bot talks with and which model its workers use: one choice for all of them, kept in the repo
+ * (profiles/active.json) so each host runs the same one. It overrides the same keys in a bot's config.json. The
+ * dashboard writes it; another host picks a change up when it's deployed. PCLAW_MODEL_CHOICE points elsewhere
+ * (tests use a temporary file).
+ */
+export const modelChoiceFile = process.env.PCLAW_MODEL_CHOICE ?? fileURLToPath(new URL("../profiles/active.json", import.meta.url));
+export const MODEL_CHOICE_KEYS = ["profile", "workerProvider", "workerModel", "workerThinkingLevel", "workerQuickThinkingLevel"] as const;
+export type ModelChoice = Partial<Pick<Config, (typeof MODEL_CHOICE_KEYS)[number]>>;
+
+export function readModelChoice(file = modelChoiceFile): ModelChoice {
+	if (!existsSync(file)) return {};
+	const text = readFileSync(file, "utf8");
+	if (text.trim() === "") return {};
+	const stored = JSON.parse(text) as Record<string, unknown>;
+	return Object.fromEntries(MODEL_CHOICE_KEYS.filter((key) => stored[key] !== undefined).map((key) => [key, stored[key]])) as ModelChoice;
+}
+
+/** Change the shared model choice: the file every bot reads (see modelChoiceFile). */
+export function saveModelChoice(patch: ModelChoice, file = modelChoiceFile): void {
+	const next = { ...readModelChoice(file), ...patch };
+	const ordered = Object.fromEntries(MODEL_CHOICE_KEYS.filter((key) => next[key] !== undefined).map((key) => [key, next[key]]));
+	const temp = `${file}.${process.pid}.tmp`;
+	writeFileSync(temp, JSON.stringify(ordered, null, "\t") + "\n");
+	renameSync(temp, file);
+}
+
 function parseListEnv(value: string | undefined): string[] | undefined {
 	if (value === undefined) return undefined;
 	return value
@@ -342,7 +370,7 @@ function parseBoolEnv(value: string | undefined): boolean | undefined {
 	return undefined;
 }
 
-/** Defaults, then config.json, then environment variables. */
+/** Defaults, then config.json, then the shared model choice (profiles/active.json), then environment variables. */
 export function loadConfig(): Config {
 	const env = process.env;
 	const fromEnv: StoredConfig = {
@@ -376,7 +404,7 @@ export function loadConfig(): Config {
 		speechFallbackApiKey: env.PCLAW_SPEECH_FALLBACK_API_KEY,
 	};
 	const defined = Object.fromEntries(Object.entries(fromEnv).filter(([, value]) => value !== undefined));
-	const merged = { ...defaults, ...readStored(), ...defined };
+	const merged = { ...defaults, ...readStored(), ...readModelChoice(), ...defined };
 	if (merged.users !== undefined) {
 		for (const [id, user] of Object.entries(merged.users)) {
 			if (user.pagesCode !== undefined) validatePagesCode(user.pagesCode, id);

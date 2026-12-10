@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { saveConfig } from "./config.ts";
+import { saveModelChoice } from "./config.ts";
 import { createProfile, listProfiles, loadProfile } from "./profiles.ts";
 
 /**
  *   pnpm profiles list
  *   pnpm profiles new <name> --from <profile> --provider <id> --model <id> [--thinking low] [--catalog-base <model>]
- *   pnpm profiles use <name>      make it what Discord runs, from the next restart
+ *   pnpm profiles use <name>      make it what every bot runs (profiles/active.json), from each one's next restart
  */
 
 const [command, name, ...rest] = process.argv.slice(2);
@@ -30,8 +30,8 @@ if (command === "list" || command === undefined) {
 	console.log(`Made ${profile.dir}. Try it with \`pnpm evals ${name}\`, then tune it: docs/tuning-profiles.md.`);
 } else if (command === "use" && name !== undefined) {
 	loadProfile(name);
-	saveConfig({ profile: name });
-	console.log(`Set ${name}. Restart pclaw to run it: systemctl --user restart pclaw`);
+	saveModelChoice({ profile: name });
+	console.log(`Set ${name} for every bot (profiles/active.json). Restart pclaw to run it: systemctl --user restart pclaw. Commit it and run scripts/deploy-grug-host.sh for Grug.`);
 } else {
 	console.log("usage: pnpm profiles list | new <name> --from <profile> --provider <id> --model <id> [--thinking low] [--catalog-base <model>] | use <name>");
 	process.exit(1);
