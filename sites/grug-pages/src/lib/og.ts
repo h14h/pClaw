@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { Resvg } from "@resvg/resvg-js";
 import satori, { type Font } from "satori";
+import { BRAND } from "./brand";
 import { GRUG_MARK_PATH, GRUG_MARK_VIEWBOX, renderGrugBadgeSvg } from "./grug-mark";
 
 const require = createRequire(import.meta.url);
@@ -65,7 +66,7 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
   const title = truncateWords(options.title, 115);
   const summary = truncateWords(options.summary, 165);
   const tags = (options.tags ?? []).filter(Boolean).slice(0, 3);
-  const host = (options.host ?? "grug.h14h.com").trim() || "grug.h14h.com";
+  const host = (options.host ?? BRAND.host).trim() || BRAND.host;
   const pill = options.pill?.trim();
 
   const frameWidth = OG_WIDTH - 64;
@@ -81,9 +82,9 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
           height: OG_HEIGHT,
           display: "flex",
           flexDirection: "column",
-          backgroundColor: "#faf9f7",
+          backgroundColor: BRAND.og.paper,
           fontFamily: "Geist",
-          color: "#1c1917",
+          color: BRAND.og.ink,
         },
         children: [
           {
@@ -92,7 +93,7 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
               style: {
                 width: OG_WIDTH,
                 height: 6,
-                backgroundColor: "#0f5c57",
+                backgroundColor: BRAND.og.accent,
                 display: "flex",
                 flexShrink: 0,
               },
@@ -117,8 +118,8 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                     display: "flex",
                     flexDirection: "column",
                     borderRadius: 16,
-                    border: "1px solid rgba(28, 25, 23, 0.1)",
-                    backgroundColor: "#faf9f7",
+                    border: `1px solid ${BRAND.og.hairline}`,
+                    backgroundColor: BRAND.og.paper,
                   },
                   children: {
                     type: "div",
@@ -163,7 +164,7 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                                       type: "path",
                                       props: {
                                         d: GRUG_MARK_PATH,
-                                        fill: "#1c1917",
+                                        fill: BRAND.og.ink,
                                         fillRule: "evenodd",
                                       },
                                     },
@@ -176,9 +177,9 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                                       fontSize: 25,
                                       fontWeight: 500,
                                       letterSpacing: "-0.02em",
-                                      color: "#1c1917",
+                                      color: BRAND.og.ink,
                                     },
-                                    children: "grug pages",
+                                    children: BRAND.wordmark.join(" "),
                                   },
                                 },
                               ],
@@ -193,11 +194,11 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                                     alignItems: "center",
                                     padding: "7px 16px",
                                     borderRadius: 999,
-                                    backgroundColor: "rgba(28, 25, 23, 0.05)",
-                                    border: "1px solid rgba(28, 25, 23, 0.08)",
+                                    backgroundColor: BRAND.og.wash,
+                                    border: `1px solid ${BRAND.og.hairline}`,
                                     fontFamily: "Geist Mono",
                                     fontSize: 17,
-                                    color: "#57534e",
+                                    color: BRAND.og.muted,
                                   },
                                   children: pill,
                                 },
@@ -232,7 +233,7 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                                 fontWeight: 600,
                                 letterSpacing: "-0.03em",
                                 lineHeight: 1.12,
-                                color: "#1c1917",
+                                color: BRAND.og.ink,
                               },
                               children: title,
                             },
@@ -244,7 +245,7 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                                 fontSize: 26,
                                 fontWeight: 400,
                                 lineHeight: 1.45,
-                                color: "#57534e",
+                                color: BRAND.og.muted,
                                 maxWidth: 960,
                               },
                               children: summary,
@@ -265,7 +266,7 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                           justifyContent: "space-between",
                           width: contentWidth,
                           paddingTop: 22,
-                          borderTop: "1px solid rgba(28, 25, 23, 0.09)",
+                          borderTop: `1px solid ${BRAND.og.hairline}`,
                         },
                         children: [
                           {
@@ -285,10 +286,10 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                                     alignItems: "center",
                                     padding: "6px 14px",
                                     borderRadius: 8,
-                                    backgroundColor: "rgba(28, 25, 23, 0.055)",
+                                    backgroundColor: BRAND.og.wash,
                                     fontSize: 18,
                                     fontWeight: 500,
-                                    color: "#44403c",
+                                    color: BRAND.og.soft,
                                   },
                                   children: tag,
                                 },
@@ -301,7 +302,7 @@ export async function renderOgCardPng(options: OgCardOptions): Promise<Uint8Arra
                               style: {
                                 fontFamily: "Geist Mono",
                                 fontSize: 19,
-                                color: "#57534e",
+                                color: BRAND.og.muted,
                                 letterSpacing: "-0.01em",
                               },
                               children: host,

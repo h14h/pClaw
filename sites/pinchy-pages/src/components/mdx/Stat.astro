@@ -1,0 +1,23 @@
+---
+interface Props {
+  label: string;
+  value: string;
+  note?: string;
+}
+
+const { label, value, note } = Astro.props;
+---
+
+<div class="stat-item min-w-0">
+  <dt class="truncate text-base/6 font-medium text-stone-500 sm:text-sm/5 dark:text-stone-400">
+    {label}
+  </dt>
+  <dd class="mt-1 text-xl/7 font-semibold tracking-tight tabular-nums text-stone-900 sm:tracking-normal dark:text-stone-100">
+    {value}
+  </dd>
+  {note && (
+    <p class="mt-1 text-base/6 text-pretty text-stone-500 sm:text-sm/5 dark:text-stone-400">
+      {note}
+    </p>
+  )}
+</div>

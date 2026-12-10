@@ -1,5 +1,6 @@
 ---
 import { withBase } from "@lib/urls";
+import { BRAND } from "@lib/brand";
 
 const target = withBase("/");
 ---
@@ -11,9 +12,9 @@ const target = withBase("/");
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
     <meta http-equiv="refresh" content={`0; url=${target}`} />
-    <title>Redirecting — grug pages</title>
+    <title>Redirecting — {BRAND.wordmark.join(" ")}</title>
   </head>
   <body>
-    <p>Redirecting to <a href={target}>all pages</a>.</p>
+    <p>Redirecting to <a href={target}>all {BRAND.noun.many}</a>.</p>
   </body>
 </html>

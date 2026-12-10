@@ -3,6 +3,7 @@ import "@styles/global.css";
 import geistFontUrl from "../assets/fonts/geist-latin-wght-normal.woff2?url";
 import GrugMark from "@components/GrugMark.astro";
 import { absoluteUrl, withBase } from "@lib/urls";
+import { BRAND } from "@lib/brand";
 import tableHeadingSource from "../../lib/table-heading.mjs?raw";
 
 interface Props {
@@ -16,7 +17,7 @@ interface Props {
 
 const {
   title,
-  description = "Personal research notes and interactive pages.",
+  description = BRAND.description,
   isHome = false,
   ogType = isHome ? "website" : "article",
   ogImagePath = "/og/index.png",
@@ -43,13 +44,13 @@ const tableHeadingScript = `const grugTableHeading = (() => {\n${tableHeadingSou
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="description" content={description} />
-    <title>{isHome ? title : `${title} — grug pages`}</title>
+    <title>{isHome ? title : `${title} — ${BRAND.wordmark.join(" ")}`}</title>
     <link rel="icon" href={faviconSvgHref} type="image/svg+xml" />
     <link rel="icon" href={faviconPngHref} sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href={appleTouchIconHref} sizes="180x180" />
     <link rel="canonical" href={canonicalUrl} />
     <meta property="og:type" content={ogType} />
-    <meta property="og:site_name" content="Grug Pages" />
+    <meta property="og:site_name" content={BRAND.name} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
@@ -61,6 +62,8 @@ const tableHeadingScript = `const grugTableHeading = (() => {\n${tableHeadingSou
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImageUrl} />
+    <meta name="theme-color" content={BRAND.themeColor[0]} media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content={BRAND.themeColor[1]} media="(prefers-color-scheme: dark)" />
     <link rel="preload" as="font" type="font/woff2" href={geistFontUrl} crossorigin />
     <script is:inline>
       (() => {
@@ -91,10 +94,10 @@ const tableHeadingScript = `const grugTableHeading = (() => {\n${tableHeadingSou
             href={homeHref}
             data-owner-nav="home"
             aria-label="Homepage"
-            class="inline-flex shrink-0 items-center gap-2.5 py-1 text-base/6 pointer-coarse:-my-2 pointer-coarse:min-h-12 font-medium tracking-tight text-stone-900 hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:text-sm/5 dark:text-stone-100 dark:hover:text-accent-dark dark:focus-visible:outline-accent-dark"
+            class="group inline-flex shrink-0 items-center gap-2.5 py-1 text-base/6 pointer-coarse:-my-2 pointer-coarse:min-h-12 font-medium tracking-tight text-stone-900 hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:text-sm/5 dark:text-stone-100 dark:hover:text-accent-dark dark:focus-visible:outline-accent-dark"
           >
-            <GrugMark class="size-6 shrink-0" />
-            <span>grug pages</span>
+            <GrugMark class="size-6 shrink-0 motion-safe:group-hover:animate-nod" />
+            <span>{BRAND.wordmark[0]} <span class="font-normal text-stone-500 dark:text-stone-400">{BRAND.wordmark[1]}</span></span>
           </a>
           <nav aria-label="Site navigation" class="flex min-h-10 shrink-0 items-center gap-5 text-base/6 sm:min-h-9 sm:text-sm/5">
             {!isHome && (
@@ -103,7 +106,7 @@ const tableHeadingScript = `const grugTableHeading = (() => {\n${tableHeadingSou
                 data-owner-nav="all"
                 class="px-1 py-2 text-stone-600 pointer-coarse:-my-1 pointer-coarse:inline-flex pointer-coarse:min-h-12 pointer-coarse:items-center hover:text-stone-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent dark:text-stone-400 dark:hover:text-stone-100 dark:focus-visible:outline-accent-dark"
               >
-                All pages
+                All {BRAND.noun.many}
               </a>
             )}
             <button
@@ -139,9 +142,16 @@ const tableHeadingScript = `const grugTableHeading = (() => {\n${tableHeadingSou
         </div>
       </header>
 
-      <main id="main-content" tabindex="-1" class="mx-auto max-w-3xl px-5 pt-8 pb-16 outline-none sm:px-8 sm:pt-12 sm:pb-24">
+      <main id="main-content" tabindex="-1" class="mx-auto max-w-3xl px-5 pt-8 pb-12 outline-none sm:px-8 sm:pt-12 sm:pb-16">
         <slot />
       </main>
+
+      <footer class="print-hide mx-auto max-w-3xl px-5 pb-10 sm:px-8">
+        <div class:list={["flex items-center gap-2.5 text-base/6 text-stone-500 sm:text-sm/5 dark:text-stone-400", isHome ? "hewn-top pt-6" : "-mt-6"]}>
+          <GrugMark class="size-5 shrink-0" />
+          <p>{BRAND.signoff}</p>
+        </div>
+      </footer>
     </div>
 
     {isHome && (

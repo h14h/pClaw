@@ -21,6 +21,7 @@ import {
 import { type Config, isPagesEnabled, isT3Enabled } from "../config.ts";
 import type { WorkerItem } from "../dashboard/types.ts";
 import { MUSE, musePreamble, museServeArgs, museTranscript } from "../muse.ts";
+import { pinchyPagesEnv } from "../pages.ts";
 import { type LiveWorkerHandle, runMuseMsp, uuidv7, WorkerRunEndedError } from "../muse-msp.ts";
 import { pairedClient, runT3Turn } from "../t3-client.ts";
 import { type PromptResolver, prompts } from "../prompts.ts";
@@ -111,10 +112,12 @@ export type WorkerOptions = {
 	cliFile: string;
 	/** Reasoning for quick jobs; deep jobs use `thinkingLevel`. */
 	quickThinkingLevel: string;
-	/** pi skills (directories with SKILL.md): pclaw's own, e.g. web-page, then config.workerSkills. */
+	/** pi skills (directories with SKILL.md): pclaw's own, e.g. pinchy-page, then config.workerSkills. */
 	skills: string[];
-	/** Whether workers are offered publish_page and the web-page skill. */
+	/** Whether workers are offered publish_page and the pinchy-page skill. */
 	allowPages?: boolean;
+	/** Where published pages are reachable (config.pagesUrl); tells `pinchy-page` the site's address and path. */
+	pagesUrl?: string;
 	/** T3 worker threads: where T3 lives and the pairing to use. Absent: provider `t3` reports it isn't set up. */
 	t3?: { url: string; storeFile: string; projectId?: string; baseRef?: string };
 };
@@ -131,7 +134,7 @@ export function workerOptions(
 ): WorkerOptions {
 	const allowPages = isPagesEnabled(config, "local");
 	const builtinSkills = readdirSync(SKILLS, { withFileTypes: true })
-		.filter((entry) => entry.isDirectory() && (allowPages || entry.name !== "web-page"))
+		.filter((entry) => entry.isDirectory() && (allowPages || entry.name !== "pinchy-page"))
 		.map((entry) => join(SKILLS, entry.name));
 	const t3Enabled = isT3Enabled(config);
 	return {
@@ -153,6 +156,7 @@ export function workerOptions(
 			...config.workerSkills.map((dir) => resolve(dir.replace(/^~(?=$|\/)/, homedir()))),
 		],
 		allowPages,
+		...(config.pagesUrl === undefined ? {} : { pagesUrl: config.pagesUrl }),
 		...(paths.t3Auth === undefined || !t3Enabled
 			? {}
 			: {
@@ -258,8 +262,13 @@ export async function runT3(options: WorkerOptions, job: Job, sessionId: string,
 	}
 }
 
+/** Pages switched off, or the env `pinchy-page` needs (its workspace, the site's address, and itself on PATH). */
+function workerPagesEnv(options: WorkerOptions): Record<string, string> {
+	return options.allowPages === false ? { PCLAW_DISABLE_PAGES: "1" } : pinchyPagesEnv(options.cwd, options.pagesUrl);
+}
+
 function runPi(options: WorkerOptions, job: Job, sessionId: string, message: string, thinking: string, signal?: AbortSignal): Promise<WorkerResult> {
-	const visibleSkills = options.allowPages === false ? options.skills.filter((dir) => basename(dir) !== "web-page") : options.skills;
+	const visibleSkills = options.allowPages === false ? options.skills.filter((dir) => basename(dir) !== "pinchy-page") : options.skills;
 	const args = [
 		"-p",
 		"--provider", job.provider,
@@ -277,7 +286,7 @@ function runPi(options: WorkerOptions, job: Job, sessionId: string, message: str
 		// pi reads a leading @ as a file to attach.
 		`Message from pclaw:\n\n${message}`,
 	];
-	const extraEnv = options.allowPages === false ? { PCLAW_DISABLE_PAGES: "1" } : undefined;
+	const extraEnv = workerPagesEnv(options);
 	return spawnWorker(
 		options,
 		options.command,
@@ -308,7 +317,7 @@ async function runMuse(
 	const first = !existsSync(transcript);
 	const prompt = `${first ? `${musePreamble(options)}\n\n---\n\n` : ""}Message from pclaw:\n\n${message}`;
 	const args = museServeArgs({ model: job.model });
-	const extraEnv = options.allowPages === false ? { PCLAW_DISABLE_PAGES: "1" } : undefined;
+	const extraEnv = workerPagesEnv(options);
 	const result = await runMuseMsp({
 		spawnProcess: () =>
 			spawn(options.museCommand, args, {

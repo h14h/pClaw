@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, unwatchFile, watch, wa
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import type { Context } from "@earendil-works/chord/context";
 import {
 	type ConversationId,
@@ -20,7 +21,8 @@ import { ConversationInfo, Routes } from "../routes.ts";
 import type { Notes } from "../extensions/notes.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { jobOf, type WorkerOptions, Workers } from "../extensions/workers.ts";
-import { PUBLISHED, SLUG } from "../pages.ts";
+import { PUBLISHED, PUBLISHED_SITE, SLUG } from "../pages.ts";
+import { mimeTypeFor, resolveSafeFile, SECURITY_HEADERS } from "../../sites/pinchy-pages/lib/static-handler.mjs";
 import { paths } from "../config.ts";
 import { completePairing } from "../t3-client.ts";
 import { FileError } from "./files.ts";
@@ -329,10 +331,53 @@ export async function startDashboard(
 		return true;
 	}
 
-	/** Published pages (src/pages.ts) from the workers' pages/ folder. Unpublished drafts aren't served. */
-	function servePage(path: string, response: ServerResponse): boolean {
+	const compressedPages = new Map<string, Buffer>();
+	const pickEncoding = (request: IncomingMessage): "br" | "gzip" | undefined => {
+		const accepted = String(request.headers["accept-encoding"] ?? "");
+		return /\bbr\b/.test(accepted) ? "br" : /\bgzip\b/.test(accepted) ? "gzip" : undefined;
+	};
+
+	/**
+	 * Published pages (src/pages.ts): the Pinchy Pages site the workers last published (<work>/.pages-site, with the
+	 * shelf at /pages/), then older single-file pages from the workers' pages/ folder. Unpublished drafts aren't served.
+	 */
+	function servePage(path: string, request: IncomingMessage, response: ServerResponse): boolean {
+		if (path === "/pages") {
+			response.writeHead(301, { Location: "/pages/" }).end();
+			return true;
+		}
+		if (!path.startsWith("/pages/")) return false;
+		const site = resolveSafeFile(join(workers.cwd, PUBLISHED_SITE), path.slice("/pages".length), path);
+		if (site.status === "redirect") {
+			response.writeHead(301, { Location: site.location }).end();
+			return true;
+		}
+		if (site.status === "file") {
+			const type = mimeTypeFor(site.filePath);
+			const body = readFileSync(site.filePath);
+			// Text goes out compressed (pages, CSS, JS, SVG); immutable assets are compressed once per version.
+			const encoding = /^(text\/|application\/(javascript|json)|image\/svg)/.test(type) && body.byteLength > 1024 ? pickEncoding(request) : undefined;
+			const key = `${site.filePath}:${site.stat.mtimeMs}:${encoding}`;
+			let out = encoding === undefined ? body : site.isImmutable ? compressedPages.get(key) : undefined;
+			if (out === undefined) {
+				out = encoding === "br" ? brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } }) : encoding === "gzip" ? gzipSync(body) : body;
+				if (encoding !== undefined && site.isImmutable) compressedPages.set(key, out);
+			}
+			response.writeHead(200, {
+				...SECURITY_HEADERS,
+				"Content-Type": type,
+				"Cache-Control": site.isImmutable ? "public, max-age=31536000, immutable" : "no-cache",
+				Vary: "Accept-Encoding",
+				...(encoding === undefined ? {} : { "Content-Encoding": encoding }),
+			});
+			response.end(out);
+			return true;
+		}
 		const match = /^\/pages\/([^/]+)(\/.*)?$/.exec(path);
-		if (match === null) return false;
+		if (match === null) {
+			response.writeHead(404, { "Content-Type": "text/plain" }).end("No such page.");
+			return true;
+		}
 		const slug = decodeURIComponent(match[1]!);
 		const root = join(workers.cwd, "pages", slug);
 		if (!SLUG.test(slug) || !existsSync(join(root, PUBLISHED))) {
@@ -424,7 +469,7 @@ export async function startDashboard(
 			const conversation = /^\/api\/conversations\/([^/]+)$/.exec(path);
 			if (conversation !== null) return json(response, await conversationView(decodeURIComponent(conversation[1]!)));
 			if (path.startsWith("/api/")) return json(response, undefined);
-			if (servePage(path, response)) return;
+			if (servePage(path, request, response)) return;
 			serveStatic(request, response);
 		} catch (error) {
 			console.error("[pclaw] dashboard", error);

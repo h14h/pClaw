@@ -1,5 +1,7 @@
 ---
-import { GRUG_MARK_FILL_PATH, GRUG_MARK_PATH, GRUG_MARK_VIEWBOX } from "@lib/grug-mark";
+// The mark lives in one cached file (src/assets/grug-mark.svg, built from @lib/grug-mark) instead of 20 KB of path
+// inlined into every page. Two layers: the lit interior (--mark-lit, dark mode only) under the ink linework.
+import markUrl from "../assets/grug-mark.svg?url";
 
 interface Props {
   class?: string;
@@ -10,13 +12,11 @@ const { class: className = "size-6", title } = Astro.props;
 ---
 
 <svg
-  viewBox={GRUG_MARK_VIEWBOX}
-  fill="none"
+  viewBox="69 51 886 886"
   aria-hidden={title ? undefined : "true"}
   role={title ? "img" : undefined}
   aria-label={title}
-  class={className}
+  class:list={[className, "text-[#1f1b16] [--mark-lit:transparent] dark:text-[#14120f] dark:[--mark-lit:#d9d2c5]"]}
 >
-  <path d={GRUG_MARK_FILL_PATH} fill-rule="evenodd" class="fill-transparent dark:fill-[#d6d3d1]" />
-  <path d={GRUG_MARK_PATH} fill-rule="evenodd" class="fill-[#1c1917] dark:fill-[#131416]" />
+  <use href={`${markUrl}#grug`} />
 </svg>

@@ -681,11 +681,18 @@ test("two-layer dark-mode Grug icon assets, adaptive favicon.svg, and grug-page 
 	assert.ok(darkBadgeSvg.includes(`fill="#131416" fill-rule="evenodd" d="${markMod.GRUG_MARK_PATH}"`));
 	assert.ok(darkBadgeSvg.indexOf(markMod.GRUG_MARK_FILL_PATH) < darkBadgeSvg.indexOf(markMod.GRUG_MARK_PATH));
 
-	// GrugMark.astro renders two layers in order: interior fill then ink linework
+	// GrugMark.astro references one cached sprite instead of inlining 20 KB of path per page. The sprite holds both
+	// layers in order, interior fill (--mark-lit, dark mode only) then ink linework, built from @lib/grug-mark.
 	const grugMarkAstro = readFileSync(new URL("../sites/grug-pages/src/components/GrugMark.astro", import.meta.url), "utf8");
-	assert.match(grugMarkAstro, /<path d=\{GRUG_MARK_FILL_PATH\} fill-rule="evenodd" class="fill-transparent dark:fill-\[#d6d3d1\]" \/>/);
-	assert.match(grugMarkAstro, /<path d=\{GRUG_MARK_PATH\} fill-rule="evenodd" class="fill-\[#1c1917\] dark:fill-\[#131416\]" \/>/);
-	assert.ok(grugMarkAstro.indexOf("GRUG_MARK_FILL_PATH") < grugMarkAstro.indexOf("d={GRUG_MARK_PATH}"));
+	assert.match(grugMarkAstro, /import markUrl from "\.\.\/assets\/grug-mark\.svg\?url";/);
+	assert.match(grugMarkAstro, /<use href=\{`\$\{markUrl\}#grug`\} \/>/);
+	assert.match(grugMarkAstro, /dark:\[--mark-lit:#d9d2c5\]/);
+	assert.doesNotMatch(grugMarkAstro, /GRUG_MARK_PATH/);
+	const markSprite = readFileSync(new URL("../sites/grug-pages/src/assets/grug-mark.svg", import.meta.url), "utf8");
+	assert.ok(markSprite.includes(`<symbol id="grug" viewBox="${markMod.GRUG_MARK_VIEWBOX}">`));
+	assert.ok(markSprite.includes(`style="fill:var(--mark-lit,transparent)" fill-rule="evenodd" d="${markMod.GRUG_MARK_FILL_PATH}"`));
+	assert.ok(markSprite.includes(`style="fill:var(--mark-ink,currentColor)" fill-rule="evenodd" d="${markMod.GRUG_MARK_PATH}"`));
+	assert.ok(markSprite.indexOf(markMod.GRUG_MARK_FILL_PATH) < markSprite.indexOf(markMod.GRUG_MARK_PATH));
 
 	// Adaptive public/favicon.svg supports light & dark two-layer styling with both paths
 	const faviconSvg = readFileSync(new URL("../sites/grug-pages/public/favicon.svg", import.meta.url), "utf8");

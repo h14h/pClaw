@@ -5,3 +5,7 @@ node_modules/
 *.local.ts
 sites/grug-pages/dist/
 sites/grug-pages/.astro/
+sites/pinchy-pages/dist/
+sites/pinchy-pages/.astro/
+sites/pinchy-pages/src/content/pages/*
+!sites/pinchy-pages/src/content/pages/.gitkeep

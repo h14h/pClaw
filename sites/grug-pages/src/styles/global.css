@@ -21,35 +21,71 @@
 @theme {
   --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --color-paper: #faf9f7;
-  --color-paper-subtle: #f3f1ed;
-  --color-obsidian: #121110;
-  --color-obsidian-raised: #1c1a18;
-  --color-obsidian-subtle: #181715;
-  --color-ink: #1c1917;
-  --color-ink-muted: #57534e;
-  --color-accent: #0f5c57;
-  --color-accent-dark: #5cc8b8;
+  /* Limestone and basalt, with red ochre (the cave-painting pigment) as the one accent. */
+  --color-paper: #f6f3ec;
+  --color-paper-subtle: #eee9df;
+  --color-obsidian: #14120f;
+  --color-obsidian-raised: #1e1b17;
+  --color-obsidian-subtle: #191713;
+  --color-ink: #1f1b16;
+  --color-ink-muted: #5c544a;
+  --color-accent: #9a4a24;
+  --color-accent-dark: #e39a6c;
+  --animate-nod: nod 560ms ease-in-out;
+
+  @keyframes nod {
+    0%,
+    100% {
+      rotate: 0deg;
+    }
+    30% {
+      rotate: -11deg;
+    }
+    62% {
+      rotate: 5deg;
+    }
+  }
 }
 
 :root {
   color-scheme: light;
+  /* Stone grain: one 160px noise tile, faint enough that flat surfaces (sticky table cells) don't show a seam. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .32 0 0 0 0 .27 0 0 0 0 .2 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='.07'/%3E%3C/svg%3E");
+  /* A hand-hewn edge: one 120px stretch of chipped line, repeated. */
+  --hewn-edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='6' viewBox='0 0 120 6'%3E%3Cpath d='M0 3 7 2.2 15 3.4 19 2.6 31 3.1 36 1.9 44 3.3 53 2.7 57 3.6 68 2.4 74 3 83 2.1 90 3.5 99 2.8 106 3.2 113 2.3 120 3' fill='none' stroke='%23000' stroke-width='1' stroke-linejoin='bevel'/%3E%3C/svg%3E");
 }
 
 :root.dark {
   color-scheme: dark;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .92 0 0 0 0 .86 0 0 0 0 .76 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='.05'/%3E%3C/svg%3E");
 }
 
-/* Shiki dual-theme support under .dark class */
-.astro-code,
-.astro-code span {
-  background-color: transparent !important;
+@layer base {
+  body {
+    background-image: var(--grain);
+    background-size: 160px 160px;
+  }
 }
 
-:root.dark .astro-code span {
-  color: var(--shiki-dark) !important;
-  font-style: var(--shiki-dark-font-style) !important;
-  font-weight: var(--shiki-dark-font-weight) !important;
+/* A chipped, hand-hewn rule instead of a ruler-straight one: under each report and above the shelf's sign-off. */
+@utility hewn-top {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -3px;
+    height: 6px;
+    background-color: color-mix(in oklab, var(--color-stone-950) 18%, transparent);
+    mask: var(--hewn-edge) repeat-x left center / 120px 6px;
+  }
+
+  @variant dark {
+    &::before {
+      background-color: color-mix(in oklab, var(--color-white) 15%, transparent);
+    }
+  }
 }
 
 @layer components {
@@ -101,10 +137,35 @@
     }
   }
 
+  /* A short chisel notch in ochre where each section's rule starts. */
+  .prose :where(h2):not(.not-prose, .not-prose *) {
+    position: relative;
+  }
+
+  .prose :where(h2):not(.not-prose, .not-prose *)::before {
+    content: "";
+    position: absolute;
+    top: -2px;
+    left: 0;
+    width: --spacing(7);
+    height: 3px;
+    background-color: var(--color-accent);
+    clip-path: polygon(0 0, 100% 0, 91% 100%, 4% 100%);
+
+    @variant dark {
+      background-color: var(--color-accent-dark);
+    }
+  }
+
   .prose > :where(h2):first-child {
     margin-top: 0;
     padding-top: 0;
     border-top: 0;
+  }
+
+  .prose > :where(h2):first-child::before,
+  .prose .stat-grid + :where(h2)::before {
+    content: none;
   }
 
   /* Avoid stacked double horizontal rules around StatGrid */

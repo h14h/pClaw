@@ -92,7 +92,7 @@ export function musePreamble(options: {
 	}
 	const allowPages = options.allowPages !== false;
 	const cli = `${process.execPath} ${options.cliFile}`;
-	const visibleSkills = allowPages ? options.skills : options.skills.filter((dir) => basename(dir) !== "web-page");
+	const visibleSkills = allowPages ? options.skills : options.skills.filter((dir) => basename(dir) !== "pinchy-page");
 	const skills = visibleSkills
 		.map((dir) => {
 			const file = join(dir, "SKILL.md");

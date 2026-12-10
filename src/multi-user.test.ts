@@ -324,13 +324,13 @@ test("bot voice override (voiceFile) leaves muse-ember untouched and allowT3: fa
 		// profiles/muse-ember/voice.md on disk is completely unchanged.
 		assert.equal(readFileSync(new URL("../profiles/muse-ember/voice.md", import.meta.url), "utf8"), emberVoiceBefore);
 
-		// workerOptions omits web-page skill when pagesUrl is unset, includes it when pagesUrl is set.
+		// workerOptions omits pinchy-page skill when pagesUrl is unset, includes it when pagesUrl is set.
 		const optsNoPages = workerOptions(grugConfig, { work: join(dir, "w1"), workerSessions: join(dir, "s1") });
 		assert.equal(optsNoPages.allowPages, false);
-		assert.ok(!optsNoPages.skills.some((s) => s.endsWith("/web-page")));
+		assert.ok(!optsNoPages.skills.some((s) => s.endsWith("/pinchy-page")));
 		const optsWithPages = workerOptions(pinchyConfig, { work: join(dir, "w2"), workerSessions: join(dir, "s2") });
 		assert.equal(optsWithPages.allowPages, true);
-		assert.ok(optsWithPages.skills.some((s) => s.endsWith("/web-page")));
+		assert.ok(optsWithPages.skills.some((s) => s.endsWith("/pinchy-page")));
 	} finally {
 		await grugAgent.harness.close(context);
 		await pinchyAgent.harness.close(context);

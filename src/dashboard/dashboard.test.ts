@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -118,6 +118,37 @@ test("the dashboard API shows the timeline, held replies, workers, and their tra
 		assert.equal((await page("/pages/trip")).status, 301);
 		assert.equal((await page("/pages/trip/..%2F..%2Fnotes.md")).status, 404);
 		assert.equal((await page("/pages/trip/.published")).status, 404);
+
+		// Pinchy Pages: an index.mdx page publishes only once built (and not stale), as a whole site at /pages/.
+		const nasDir = join(workers.cwd, "pages", "nas");
+		mkdirSync(nasDir, { recursive: true });
+		writeFileSync(join(nasDir, "index.mdx"), '---\ntitle: "NAS"\ndate: "2026-11-24"\nsummary: "Cases."\n---\n\nBuy the N4.\n');
+		const siteDir = join(dir, "pinchy-site");
+		await assert.rejects(publishPage(workers.cwd, "nas", { pagesUrl: "https://pinchy.example/pages", siteDir }), /isn't built\. Run `pinchy-page build nas`/);
+		const dist = join(siteDir, "dist");
+		mkdirSync(join(dist, "nas"), { recursive: true });
+		mkdirSync(join(dist, "_astro"), { recursive: true });
+		const shelf = `<!doctype html><title>Pinchy Pages</title>${"<p>shelf</p>".repeat(200)}`;
+		writeFileSync(join(dist, "index.html"), shelf);
+		writeFileSync(join(dist, "nas", "index.html"), "<!doctype html><title>NAS</title>");
+		writeFileSync(join(dist, "_astro", "site.abc123.css"), "body{}");
+		writeFileSync(join(dist, ".build-meta.json"), "{}");
+		const old = new Date(Date.now() - 60_000);
+		await utimes(join(nasDir, "index.mdx"), old, old);
+		assert.equal(await publishPage(workers.cwd, "nas", { pagesUrl: "https://pinchy.example/pages", siteDir }), "https://pinchy.example/pages/nas/");
+		const shelfPage = await fetch(`http://127.0.0.1:${port}/pages/`, { headers: { "Accept-Encoding": "gzip" } });
+		assert.equal(shelfPage.status, 200);
+		assert.equal(shelfPage.headers.get("content-encoding"), "gzip");
+		assert.equal(await shelfPage.text(), shelf);
+		assert.match(shelfPage.headers.get("content-security-policy") ?? "", /connect-src 'none'/);
+		assert.equal((await page("/pages/nas/")).status, 200);
+		assert.equal((await page("/pages/nas")).status, 301);
+		assert.equal((await page("/pages")).status, 301);
+		assert.equal((await page("/pages/_astro/site.abc123.css")).headers.get("cache-control"), "public, max-age=31536000, immutable");
+		assert.equal((await page("/pages/.build-meta.json")).status, 404);
+		assert.equal((await page("/pages/trip/")).status, 200, "older single-file pages still serve");
+		writeFileSync(join(nasDir, "index.mdx"), '---\ntitle: "NAS"\ndate: "2026-11-24"\nsummary: "Cases."\n---\n\nBuy the N3.\n');
+		await assert.rejects(publishPage(workers.cwd, "nas", { siteDir }), /changed after the last build/);
 		const get = async <T>(path: string): Promise<T> => (await fetch(`http://127.0.0.1:${port}${path}`)).json() as Promise<T>;
 
 		await conversation.submit({ type: "input", content: "[stamp]\nfind me a NAS case" }, context);

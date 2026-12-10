@@ -11,7 +11,18 @@
     href: string;
   }
 
+  import { BRAND } from "../lib/brand";
+
   let { pages = [] }: { pages: PageListItem[] } = $props();
+
+  const noun = (n: number) => (n === 1 ? BRAND.noun.one : BRAND.noun.many);
+
+  // Scratched tally marks beside the count: bundles of five, up to 30, then just the number.
+  const tally = $derived.by(() => {
+    const n = pages.length;
+    if (n === 0 || n > 30) return [];
+    return Array.from({ length: Math.ceil(n / 5) }, (_, i) => Math.min(5, n - i * 5));
+  });
 
   // Share links the pages server filled in on the owner's address (slug → /p/<token>/). Empty when built or
   // previewed, which keeps each row's copy button hidden.
@@ -61,28 +72,49 @@
 
 <header>
   <div class="flex items-baseline justify-between gap-4">
-    <h1 class="text-2xl font-semibold tracking-tight text-pretty text-stone-900 sm:text-3xl dark:text-stone-100">
-      Pages
+    <h1 class="text-2xl font-semibold tracking-tight text-balance text-stone-900 sm:text-3xl dark:text-stone-100">
+      {BRAND.noun.title}
     </h1>
     {#if pages.length > 0}
-      <p class="shrink-0 text-base/6 tabular-nums text-stone-500 sm:text-sm/5 dark:text-stone-400">
-        {#if query.trim() || activeTag}
-          {filtered.length} of {pages.length} {pages.length === 1 ? "page" : "pages"}
-        {:else}
-          {pages.length} {pages.length === 1 ? "page" : "pages"}
+      <p class="flex shrink-0 items-center gap-2.5 text-base/6 tabular-nums text-stone-500 sm:text-sm/5 dark:text-stone-400">
+        {#if tally.length > 0}
+          <svg
+            viewBox={`0 0 ${tally.length * 18 - 4} 12`}
+            aria-hidden="true"
+            class="h-3 w-auto shrink-0 stroke-accent/70 dark:stroke-accent-dark/70"
+            fill="none"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          >
+            {#each tally as marks, group}
+              <g transform={`translate(${group * 18} 0)`}>
+                {#each { length: Math.min(marks, 4) } as _, i}
+                  <path d={`M${1.5 + i * 3.2} ${1.2 + (i % 2) * 0.5}L${1.2 + i * 3.2 + (i % 3) * 0.25} 10.8`} />
+                {/each}
+                {#if marks === 5}<path d="M0 8.6L13.6 3" />{/if}
+              </g>
+            {/each}
+          </svg>
         {/if}
+        <span>
+          {#if query.trim() || activeTag}
+            {filtered.length} of {pages.length} {noun(pages.length)}
+          {:else}
+            {pages.length} {noun(pages.length)}
+          {/if}
+        </span>
       </p>
     {/if}
   </div>
   <p class="mt-2 text-base/7 text-pretty text-stone-600 dark:text-stone-400">
-    Research reports, comparisons, guides, and interactive tools.
+    {BRAND.tagline}
   </p>
 </header>
 
 {#if pages.length === 0}
   <div class="mt-8 border-t border-stone-950/8 pt-8 dark:border-white/8">
     <p class="text-base/7 text-pretty text-stone-600 dark:text-stone-400">
-      No pages yet. Ask Grug for a report, comparison, guide, or interactive tool and it will appear here.
+      {BRAND.empty}
     </p>
   </div>
 {:else}
@@ -91,8 +123,8 @@
       <input
         type="search"
         name="page-search"
-        aria-label="Filter pages"
-        placeholder="Filter pages..."
+        aria-label={`Filter ${BRAND.noun.many}`}
+        placeholder={`Filter ${BRAND.noun.many}…`}
         bind:value={query}
         class="min-h-12 w-full rounded-lg bg-white px-3 py-2.5 text-base/6 text-stone-900 ring-1 ring-stone-950/10 shadow-2xs placeholder:text-stone-400 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent sm:min-h-0 sm:py-1.5 sm:text-sm/6 dark:bg-obsidian-raised dark:text-stone-100 dark:ring-white/10 dark:shadow-none dark:placeholder:text-stone-500 dark:focus-visible:outline-accent-dark"
       />
@@ -211,7 +243,7 @@
   {#if filtered.length === 0}
     <div class="mt-6 border-t border-stone-950/8 pt-8 dark:border-white/8">
       <p class="text-base/7 text-stone-600 dark:text-stone-400">
-        No pages match your filter.
+        No {BRAND.noun.many} match your filter.
       </p>
       <button
         type="button"

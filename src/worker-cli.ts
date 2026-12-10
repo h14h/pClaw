@@ -5,7 +5,7 @@
  *
  *   node src/worker-cli.ts search "<query>" [--max 5]
  *   node src/worker-cli.ts read <url> [--find "a few words"] [--offset 8000]
- *   node src/worker-cli.ts publish <slug>      (a page under ./pages/<slug>/; see the web-page skill)
+ *   node src/worker-cli.ts publish <slug>      (a page under ./pages/<slug>/; see the pinchy-page skill)
  *
  * Keys and choices come from the environment pclaw starts the worker with.
  */
