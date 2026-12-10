@@ -161,19 +161,20 @@ const REMOTE_BROWSER_GUIDANCE = [
 	"- Never attempt to solve CAPTCHAs or anti-bot challenges; stop and report if blocked.",
 ].join("\n");
 
-export const REMOTE_PAGES_GUIDANCE = [
-	"## Publishing pages (`grug-page`)",
-	"- Prefer an Astro page (`read_skill` for `grug-page`) for multi-option comparisons (3+ options with tradeoffs), multi-claim fact-checks, deep explainers, guides/itineraries, or interactive calculators/tools instead of writing/sending a `.md` file. Do NOT build a page for quick single-fact lookups, price/availability checks, yes/no checks, or short answers. Only write a `.md` file if the user explicitly asks for raw markdown or plain text.",
-	'- One page per topic: run `grug-page list` before creating a new slug. On follow-ups or when a page on the same topic already exists, edit the existing `~/work/pages/<slug>/index.mdx` in place (updating `updated: "YYYY-MM-DD"`) instead of creating a duplicate slug.',
-	"- Follow the full `grug-page` workflow: save the request you were given, word for word, as `~/work/pages/<slug>/.brief.md`, then write a concise `~/work/pages/<slug>/index.mdx` draft to the skill's `EDITORIAL.md` rules -> `grug-page polish <slug>` -> `grug-page review <slug>`, then fix every MUST FIX yourself (never inventing facts) and reread the final page against `.brief.md`: for each requested decision, the subtitle, lead, share summary, decision table, and action section give the same one action, and any sale, booking, or cutoff date is confirmed at its link with time zone and configuration -> `grug-page build <slug>` (fix its WARN lines) -> `grug-page preview <slug> --daemon` + `agent-browser` visual check (desktop & mobile, light & dark, zero console/CSP errors; at 320px the first screen and widest table), then close the browser (`agent-browser close`, or `agent-browser --session \"$S\" close` if a named session was used) and run `grug-page preview-stop`.",
-	"- Page about real places, products, or data? Add 1–4 real images (photos, charts, maps, logos; never decorative) with `grug-page image <slug> <direct-image-url> --alt ... --credit ... --href ...`; the `grug-page` skill says how to find direct image URLs.",
-	"- Page built? Your final response is only: `Built slug: <slug>`, then `TL;DR: <headline verdict or number, under 20 words>`, then `Decision needed: <under 20 words>` only if the user must act. No breakdown, lists, or sources: the page holds them, and pclaw shares just the link and TL;DR.",
+/** Every bot's workers get the same page guidance, local or on a VM; the `page` skill has the detail. */
+export const PAGES_GUIDANCE = [
+	"## Publishing pages (`page`)",
+	"- Prefer an Astro page (the `page` skill) for multi-option comparisons (3+ options with tradeoffs), multi-claim fact-checks, deep explainers, guides/itineraries, or interactive calculators/tools instead of writing/sending a `.md` file. Do NOT build a page for quick single-fact lookups, price/availability checks, yes/no checks, or short answers. Only write a `.md` file if the user explicitly asks for raw markdown or plain text.",
+	'- One page per topic: run `page list` before creating a new slug. On follow-ups or when a page on the same topic already exists, edit the existing `pages/<slug>/index.mdx` in place (updating `updated: "YYYY-MM-DD"`) instead of creating a duplicate slug.',
+	"- Follow the full `page` workflow: save the request you were given, word for word, as `pages/<slug>/.brief.md`, then write a concise `pages/<slug>/index.mdx` draft to the skill's `EDITORIAL.md` rules in this bot's voice (`page voice`) -> `page polish <slug>` -> `page review <slug>`, then fix every MUST FIX yourself (never inventing facts) and reread the final page against `.brief.md`: for each requested decision, the subtitle, lead, share summary, decision table, and action section give the same one action, and any sale, booking, or cutoff date is confirmed at its link with time zone and configuration -> `page build <slug>` (fix its WARN lines) -> when `agent-browser` is available, `page preview <slug> --daemon` + `agent-browser` visual check (desktop & mobile, light & dark, zero console/CSP errors; at 320px the first screen and widest table), then close the browser (`agent-browser close`, or `agent-browser --session \"$S\" close` if a named session was used) and run `page preview-stop`.",
+	"- Page about real places, products, or data? Add 1–4 real images (photos, charts, maps, logos; never decorative) with `page image <slug> <direct-image-url> --alt ... --credit ... --href ...`; the `page` skill says how to find direct image URLs.",
+	"- Page built? Your final response is only: `Built slug: <slug>`, then `TL;DR: <headline verdict or number, under 20 words>`, then `Decision needed: <under 20 words>` only if the user must act, plus `Address: <url>` if you published it with `publish_page`. No breakdown, lists, or sources: the page holds them, and the link and TL;DR are all that gets shared.",
 ].join("\n");
 
 /**
  * Adapt `worker.md` for an isolated remote SSH VM sandbox (no pclaw systemd service rules,
  * rely on Muse's native `web_search` and `web_fetch` instead of host CLI tools, add `agent-browser`
- * guidance, and when `allowPages` is true add `grug-page` Astro publishing guidance).
+ * guidance). When `allowPages` is true, local or remote, add the shared `page` guidance.
  */
 export function filterWorkerPrompt(text: string, options: { remote?: boolean; allowPages?: boolean } = {}): string {
 	let out = text;
@@ -187,9 +188,9 @@ export function filterWorkerPrompt(text: string, options: { remote?: boolean; al
 		} else {
 			out = `${out.trimEnd()}\n\n${REMOTE_BROWSER_GUIDANCE}`;
 		}
-		if (options.allowPages === true) {
-			out = `${out.trimEnd()}\n\n${REMOTE_PAGES_GUIDANCE}`;
-		}
+	}
+	if (options.allowPages === true) {
+		out = `${out.trimEnd()}\n\n${PAGES_GUIDANCE}`;
 	}
 	return out.replace(/\n{3,}/g, "\n\n").trim();
 }

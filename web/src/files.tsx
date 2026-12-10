@@ -13,7 +13,7 @@ function grouped(files: FileSummary[]) {
   return GROUPS.map(([group, label]) => ({ group, label, files: files.filter((f) => f.group === group) })).filter((g) => g.files.length)
 }
 
-/** A file's label. Skill files carry their skill's name, faint, so the list stays flat: "pinchy-page/SKILL.md". */
+/** A file's label. Skill files carry their skill's name, faint, so the list stays flat: "page/SKILL.md". */
 export function FileName({ file }: { file: FileSummary }) {
   return (
     <>

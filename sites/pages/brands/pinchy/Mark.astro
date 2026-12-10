@@ -1,0 +1,22 @@
+---
+// Pinchy's crab (./mark.ts), inline: it's under 1 KB, so a separate file would cost more than it saves.
+import { PINCHY_MARK_FILL, PINCHY_MARK_STROKES, PINCHY_MARK_STROKE_WIDTH, PINCHY_MARK_VIEWBOX } from "./mark";
+
+interface Props {
+  class?: string;
+  title?: string;
+}
+
+const { class: className = "size-6", title } = Astro.props;
+---
+
+<svg
+  viewBox={PINCHY_MARK_VIEWBOX}
+  aria-hidden={title ? undefined : "true"}
+  role={title ? "img" : undefined}
+  aria-label={title}
+  class:list={[className, "fill-coral stroke-coral dark:fill-coral-dark dark:stroke-coral-dark"]}
+>
+  <path d={PINCHY_MARK_FILL} stroke="none" />
+  <path d={PINCHY_MARK_STROKES} fill="none" stroke-width={PINCHY_MARK_STROKE_WIDTH} stroke-linecap="round" />
+</svg>

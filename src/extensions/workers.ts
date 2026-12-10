@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ import {
 import { type Config, isPagesEnabled, isT3Enabled } from "../config.ts";
 import type { WorkerItem } from "../dashboard/types.ts";
 import { MUSE, musePreamble, museServeArgs, museTranscript } from "../muse.ts";
-import { pinchyPagesEnv } from "../pages.ts";
+import { PAGE_SKILL, pagesEnv } from "../pages.ts";
 import { type LiveWorkerHandle, runMuseMsp, uuidv7, WorkerRunEndedError } from "../muse-msp.ts";
 import { pairedClient, runT3Turn } from "../t3-client.ts";
 import { type PromptResolver, prompts } from "../prompts.ts";
@@ -112,20 +112,19 @@ export type WorkerOptions = {
 	cliFile: string;
 	/** Reasoning for quick jobs; deep jobs use `thinkingLevel`. */
 	quickThinkingLevel: string;
-	/** pi skills (directories with SKILL.md): pclaw's own, e.g. pinchy-page, then config.workerSkills. */
+	/** pi skills (directories with SKILL.md): pclaw's own (the `page` skill), then config.workerSkills. */
 	skills: string[];
-	/** Whether workers are offered publish_page and the pinchy-page skill. */
+	/** Whether workers are offered publish_page and the `page` skill. */
 	allowPages?: boolean;
-	/** Where published pages are reachable (config.pagesUrl); tells `pinchy-page` the site's address and path. */
+	/** Where published pages are reachable (config.pagesUrl); tells `page` the site's address and path. */
 	pagesUrl?: string;
+	/** The brand pack pages wear (config.pagesBrand): look and voice. */
+	pagesBrand?: string;
 	/** T3 worker threads: where T3 lives and the pairing to use. Absent: provider `t3` reports it isn't set up. */
 	t3?: { url: string; storeFile: string; projectId?: string; baseRef?: string };
 };
 
 export type Depth = "quick" | "deep";
-
-/** pclaw's own skills. */
-const SKILLS = fileURLToPath(new URL("../skills", import.meta.url));
 
 export function workerOptions(
 	config: Config,
@@ -133,9 +132,7 @@ export function workerOptions(
 	promptResolver?: PromptResolver,
 ): WorkerOptions {
 	const allowPages = isPagesEnabled(config, "local");
-	const builtinSkills = readdirSync(SKILLS, { withFileTypes: true })
-		.filter((entry) => entry.isDirectory() && (allowPages || entry.name !== "pinchy-page"))
-		.map((entry) => join(SKILLS, entry.name));
+	const builtinSkills = allowPages ? [PAGE_SKILL] : [];
 	const t3Enabled = isT3Enabled(config);
 	return {
 		command: config.workerCommand,
@@ -157,6 +154,7 @@ export function workerOptions(
 		],
 		allowPages,
 		...(config.pagesUrl === undefined ? {} : { pagesUrl: config.pagesUrl }),
+		...(config.pagesBrand === undefined ? {} : { pagesBrand: config.pagesBrand }),
 		...(paths.t3Auth === undefined || !t3Enabled
 			? {}
 			: {
@@ -262,13 +260,13 @@ export async function runT3(options: WorkerOptions, job: Job, sessionId: string,
 	}
 }
 
-/** Pages switched off, or the env `pinchy-page` needs (its workspace, the site's address, and itself on PATH). */
+/** Pages switched off, or the env `page` needs (its brand, workspace, the site's address, and itself on PATH). */
 function workerPagesEnv(options: WorkerOptions): Record<string, string> {
-	return options.allowPages === false ? { PCLAW_DISABLE_PAGES: "1" } : pinchyPagesEnv(options.cwd, options.pagesUrl);
+	return options.allowPages === false ? { PCLAW_DISABLE_PAGES: "1" } : pagesEnv(options.cwd, options.pagesUrl, options.pagesBrand);
 }
 
 function runPi(options: WorkerOptions, job: Job, sessionId: string, message: string, thinking: string, signal?: AbortSignal): Promise<WorkerResult> {
-	const visibleSkills = options.allowPages === false ? options.skills.filter((dir) => basename(dir) !== "pinchy-page") : options.skills;
+	const visibleSkills = options.allowPages === false ? options.skills.filter((dir) => basename(dir) !== "page") : options.skills;
 	const args = [
 		"-p",
 		"--provider", job.provider,

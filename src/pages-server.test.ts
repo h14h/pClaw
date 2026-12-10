@@ -19,12 +19,12 @@ import type { WorkerOptions } from "./extensions/workers.ts";
 import { MUSE, musePreamble } from "./muse.ts";
 import { startPagesServer } from "./pages-server.ts";
 import { SHARE_TOKEN, ShareLinks } from "./share-links.ts";
-import { createPromptResolver, filterWorkerPrompt } from "./prompts.ts";
+import { createPromptResolver, filterWorkerPrompt, PAGES_GUIDANCE } from "./prompts.ts";
 import { createSshSandbox, SandboxManager, validateStagedPages } from "./sandbox.ts";
 import { UserRegistry } from "./users.ts";
-import { fetchImage, isPrivateAddress, sniffImageType } from "../sites/grug-pages/lib/fetch-image.mjs";
-import { HEADING_ONE_LINE_MAX, planTableHeading, splitKeepingHyphenated } from "../sites/grug-pages/lib/table-heading.mjs";
-import { identityColumn, keepUnitsTogether, withRowHeaders } from "../sites/grug-pages/lib/table-rows.mjs";
+import { fetchImage, isPrivateAddress, sniffImageType } from "../sites/pages/lib/fetch-image.mjs";
+import { HEADING_ONE_LINE_MAX, planTableHeading, splitKeepingHyphenated } from "../sites/pages/lib/table-heading.mjs";
+import { identityColumn, keepUnitsTogether, withRowHeaders } from "../sites/pages/lib/table-rows.mjs";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -343,19 +343,19 @@ HOME="${fakeHome}" bash -c "$cmd"
 test("prompt gating, per-user publish_page tool registration, and Pinchy local parity", async () => {
 	const rawWorkerMd = readFileSync(new URL("./prompts/worker.md", import.meta.url), "utf8");
 
-	// Worker prompt gating: remote + allowPages gets grug-page instructions; remote without allowPages & local do NOT.
+	// Worker prompt gating: any worker with pages gets the same `page` instructions, local or remote; without pages, none.
 	const remoteWithPages = filterWorkerPrompt(rawWorkerMd, { remote: true, allowPages: true });
-	assert.match(remoteWithPages, /grug-page/);
-	assert.match(remoteWithPages, /grug-page polish <slug>/);
-	assert.match(remoteWithPages, /grug-page build <slug>/);
-	assert.match(remoteWithPages, /grug-page preview/);
+	assert.match(remoteWithPages, /`page polish <slug>`/);
+	assert.match(remoteWithPages, /`page build <slug>`/);
+	assert.match(remoteWithPages, /`page preview <slug> --daemon`/);
 
 	const remoteNoPages = filterWorkerPrompt(rawWorkerMd, { remote: true, allowPages: false });
-	assert.doesNotMatch(remoteNoPages, /grug-page/);
+	assert.doesNotMatch(remoteNoPages, /## Publishing pages/);
 
 	const localWithPages = filterWorkerPrompt(rawWorkerMd, { remote: false, allowPages: true });
-	assert.doesNotMatch(localWithPages, /grug-page/);
-	assert.doesNotMatch(localWithPages, /agent-browser/);
+	assert.equal(localWithPages.slice(localWithPages.indexOf("## Publishing pages")), PAGES_GUIDANCE);
+	assert.ok(remoteWithPages.endsWith(PAGES_GUIDANCE));
+	assert.doesNotMatch(filterWorkerPrompt(rawWorkerMd, { remote: false, allowPages: false }), /## Publishing pages/);
 
 	const fakeWorkerOpts = makeFakeWorkers("preamble-check");
 	const preambleRemotePages = musePreamble({
@@ -365,8 +365,7 @@ test("prompt gating, per-user publish_page tool registration, and Pinchy local p
 		remote: true,
 		allowPages: true,
 	});
-	assert.match(preambleRemotePages, /grug-page/);
-	assert.match(preambleRemotePages, /read_skill` for `grug-page`/);
+	assert.match(preambleRemotePages, /read_skill` for `page`/);
 
 	const preambleRemoteNoPages = musePreamble({
 		promptFile: fakeWorkerOpts.promptFile,
@@ -375,7 +374,7 @@ test("prompt gating, per-user publish_page tool registration, and Pinchy local p
 		remote: true,
 		allowPages: false,
 	});
-	assert.doesNotMatch(preambleRemoteNoPages, /grug-page/);
+	assert.doesNotMatch(preambleRemoteNoPages, /## Publishing pages|read_skill` for `page`/);
 	assert.doesNotMatch(preambleRemoteNoPages, /publish_page/);
 
 	// Grug persona prompt filtering (allowPages true vs false)
@@ -394,7 +393,7 @@ test("prompt gating, per-user publish_page tool registration, and Pinchy local p
 
 	// Pinchy default prompts remain 100% untouched
 	const pinchyResolver = createPromptResolver({ profileDir: "profiles/muse-ember" });
-	assert.doesNotMatch(pinchyResolver.frontPrompt({ allowT3: true, allowPages: true }), /grug-page|ultracave|publish_page/);
+	assert.doesNotMatch(pinchyResolver.frontPrompt({ allowT3: true, allowPages: true }), /grug|ultracave|publish_page/);
 
 	// Full agent test: multi-user SSH with henry (pagesCode) vs guest (no pagesCode) vs group chat
 	const fakeHome = join(dir, "agent-vm-home");
@@ -637,8 +636,8 @@ HOME="${fakeHome}" bash -c "$cmd"
 	}
 });
 
-test("two-layer dark-mode Grug icon assets, adaptive favicon.svg, and grug-page progress-leak guard", async () => {
-	const markMod = (await import(new URL("../sites/grug-pages/src/lib/grug-mark.ts", import.meta.url).href)) as {
+test("two-layer dark-mode Grug icon assets, adaptive favicon.svg, and page skill progress-leak guard", async () => {
+	const markMod = (await import(new URL("../sites/pages/brands/grug/mark.ts", import.meta.url).href)) as {
 		GRUG_MARK_FILL_PATH: string;
 		GRUG_MARK_PATH: string;
 		GRUG_MARK_VIEWBOX: string;
@@ -681,21 +680,21 @@ test("two-layer dark-mode Grug icon assets, adaptive favicon.svg, and grug-page 
 	assert.ok(darkBadgeSvg.includes(`fill="#131416" fill-rule="evenodd" d="${markMod.GRUG_MARK_PATH}"`));
 	assert.ok(darkBadgeSvg.indexOf(markMod.GRUG_MARK_FILL_PATH) < darkBadgeSvg.indexOf(markMod.GRUG_MARK_PATH));
 
-	// GrugMark.astro references one cached sprite instead of inlining 20 KB of path per page. The sprite holds both
+	// brands/grug/Mark.astro references one cached sprite instead of inlining 20 KB of path per page. The sprite holds both
 	// layers in order, interior fill (--mark-lit, dark mode only) then ink linework, built from @lib/grug-mark.
-	const grugMarkAstro = readFileSync(new URL("../sites/grug-pages/src/components/GrugMark.astro", import.meta.url), "utf8");
-	assert.match(grugMarkAstro, /import markUrl from "\.\.\/assets\/grug-mark\.svg\?url";/);
+	const grugMarkAstro = readFileSync(new URL("../sites/pages/brands/grug/Mark.astro", import.meta.url), "utf8");
+	assert.match(grugMarkAstro, /import markUrl from "\.\/grug-mark\.svg\?url";/);
 	assert.match(grugMarkAstro, /<use href=\{`\$\{markUrl\}#grug`\} \/>/);
 	assert.match(grugMarkAstro, /dark:\[--mark-lit:#d9d2c5\]/);
 	assert.doesNotMatch(grugMarkAstro, /GRUG_MARK_PATH/);
-	const markSprite = readFileSync(new URL("../sites/grug-pages/src/assets/grug-mark.svg", import.meta.url), "utf8");
+	const markSprite = readFileSync(new URL("../sites/pages/brands/grug/grug-mark.svg", import.meta.url), "utf8");
 	assert.ok(markSprite.includes(`<symbol id="grug" viewBox="${markMod.GRUG_MARK_VIEWBOX}">`));
 	assert.ok(markSprite.includes(`style="fill:var(--mark-lit,transparent)" fill-rule="evenodd" d="${markMod.GRUG_MARK_FILL_PATH}"`));
 	assert.ok(markSprite.includes(`style="fill:var(--mark-ink,currentColor)" fill-rule="evenodd" d="${markMod.GRUG_MARK_PATH}"`));
 	assert.ok(markSprite.indexOf(markMod.GRUG_MARK_FILL_PATH) < markSprite.indexOf(markMod.GRUG_MARK_PATH));
 
 	// Adaptive public/favicon.svg supports light & dark two-layer styling with both paths
-	const faviconSvg = readFileSync(new URL("../sites/grug-pages/public/favicon.svg", import.meta.url), "utf8");
+	const faviconSvg = readFileSync(new URL("../sites/pages/brands/grug/public/favicon.svg", import.meta.url), "utf8");
 	assert.match(faviconSvg, /#faf9f7/);
 	assert.match(faviconSvg, /rgba\(28, 25, 23, 0\.12\)/);
 	assert.match(faviconSvg, /#1c1917/);
@@ -708,21 +707,20 @@ test("two-layer dark-mode Grug icon assets, adaptive favicon.svg, and grug-page 
 	assert.ok(faviconSvg.includes(markMod.GRUG_MARK_PATH));
 	assert.ok(faviconSvg.indexOf(markMod.GRUG_MARK_FILL_PATH) < faviconSvg.indexOf(markMod.GRUG_MARK_PATH));
 
-	// grug-page SKILL.md forbids leaking internal pipeline/QA mechanics into progress updates
-	const grugPageSkill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	// The page skill forbids leaking internal pipeline/QA mechanics into progress updates
+	const grugPageSkill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 	assert.match(grugPageSkill, /report_progress/);
 	assert.match(grugPageSkill, /desktop\/mobile\/light\/dark/);
 	assert.match(grugPageSkill, /Building a comparison page for you/);
-	assert.match(readFileSync(new URL("../bots/grug/skills/grug-page/EDITORIAL.md", import.meta.url), "utf8"), /one fact one home|Same fact twice: keep the best home/);
+	assert.match(readFileSync(new URL("../sites/pages/skills/page/EDITORIAL.md", import.meta.url), "utf8"), /one fact one home|Same fact twice: keep the best home/);
 	assert.match(grugPageSkill, /400–900 words/);
 	assert.match(grugPageSkill, /1,200 words/);
-	assert.match(grugPageSkill, /grug-page list/);
+	assert.match(grugPageSkill, /`page list`/);
 	assert.match(grugPageSkill, /agent-browser --session "\$S" close/);
 });
 
-test("grug-page polish stages atomically on .polish-stage.mdx, protects index.mdx/.draft.mdx on timeout or error, and enforces anti-bloat prompts", async () => {
-	const grugPageBin = new URL("../sites/grug-pages/bin/grug-page.mjs", import.meta.url).pathname;
-	const skillsDir = new URL("../bots/grug/skills", import.meta.url).pathname;
+test("page polish stages atomically on .polish-stage.mdx, protects index.mdx/.draft.mdx on timeout or error, and enforces anti-bloat prompts", async () => {
+	const grugPageBin = new URL("../sites/pages/bin/page.mjs", import.meta.url).pathname;
 	const grugPageSrc = readFileSync(grugPageBin, "utf8");
 	assert.match(grugPageSrc, /DEFAULT_POLISH_TIMEOUT_MS\s*=\s*180_000/);
 
@@ -758,7 +756,7 @@ test("grug-page polish stages atomically on .polish-stage.mdx, protects index.md
 
 	// Fake muse binary driven by FAKE_MUSE_MODE env var:
 	// - "ok": records each stage's prompt, rewrites .polish-stage.mdx cleanly (shrinking words)
-	// - "timeout-stage2": passes stage 1, hangs on stage 2 so GRUG_POLISH_TIMEOUT_MS triggers
+	// - "timeout-stage2": passes stage 1, hangs on stage 2 so PAGES_POLISH_TIMEOUT_MS triggers
 	// - "invalid-stage1": drops MDX import in stage 1 to trigger validation failure
 	const fakeMuse = join(dir, "fake-polish-muse.mjs");
 	await writeFile(
@@ -829,9 +827,9 @@ if (mode === "timeout-stage2" && stage === "ultracave") {
 			encoding: "utf8",
 			env: {
 				...process.env,
-				GRUG_PAGES_WORK_DIR: workDir,
-				GRUG_MUSE_BIN: fakeMuse,
-				GRUG_SKILLS_DIR: skillsDir,
+				PAGES_WORK_DIR: workDir,
+				PAGES_MUSE_BIN: fakeMuse,
+				PAGES_BRAND: "grug", PAGES_CONFIG: "/nonexistent",
 				PROMPT_LOG_DIR: promptLogDir,
 				...extraEnv,
 			},
@@ -840,7 +838,7 @@ if (mode === "timeout-stage2" && stage === "ultracave") {
 	// 1. Timeout in Stage 2 leaves index.mdx AND existing .draft.mdx untouched and removes .polish-stage.mdx
 	writeFileSync(indexPath, originalDraft, "utf8");
 	writeFileSync(draftBackup, "ORIGINAL-PRIOR-BACKUP\n", "utf8");
-	const timeoutRes = runPolish({ FAKE_MUSE_MODE: "timeout-stage2", GRUG_POLISH_TIMEOUT_MS: "250" });
+	const timeoutRes = runPolish({ FAKE_MUSE_MODE: "timeout-stage2", PAGES_POLISH_TIMEOUT_MS: "250" });
 	assert.notEqual(timeoutRes.status, 0);
 	assert.match(timeoutRes.stderr, /timed out/i);
 	assert.equal(readFileSync(indexPath, "utf8"), originalDraft);
@@ -901,16 +899,16 @@ if (mode === "timeout-stage2" && stage === "ultracave") {
 	const rawWorkerMd = readFileSync(new URL("./prompts/worker.md", import.meta.url), "utf8");
 	const remoteWithPages = filterWorkerPrompt(rawWorkerMd, { remote: true, allowPages: true });
 	assert.match(remoteWithPages, /Do NOT build a page for quick single-fact lookups/);
-	assert.match(remoteWithPages, /One page per topic: run `grug-page list`/);
+	assert.match(remoteWithPages, /One page per topic: run `page list`/);
 	// Page jobs report only slug + one-line TL;DR, so there is nothing long for the front model to relay
 	assert.match(remoteWithPages, /Your final response is only: `Built slug: <slug>`, then `TL;DR: /);
 	assert.doesNotMatch(remoteWithPages, /ultracave|caveman/i);
 });
 
 test("grug-pages Iteration 3 table polish: smart sticky entity col, content-driven sizing, reserved cue, and unique aria-labels", () => {
-	const baseLayout = readFileSync(new URL("../sites/grug-pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
-	const globalCss = readFileSync(new URL("../sites/grug-pages/src/styles/global.css", import.meta.url), "utf8");
-	const grugPageSkill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	const baseLayout = readFileSync(new URL("../sites/pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
+	const globalCss = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
+	const grugPageSkill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 
 	// Smart rank-column detection & entity scope="row"
 	assert.match(baseLayout, /data-sticky-entity/);
@@ -940,13 +938,13 @@ test("grug-pages Iteration 3 table polish: smart sticky entity col, content-driv
 	);
 
 	// SKILL.md forbids standalone Rank/# column 1 in future tables
-	assert.match(readFileSync(new URL("../bots/grug/skills/grug-page/EDITORIAL.md", import.meta.url), "utf8"), /The name goes in column 1 \("1\. Oslo S → Myrdal"\); no standalone Rank column\./);
+	assert.match(readFileSync(new URL("../sites/pages/skills/page/EDITORIAL.md", import.meta.url), "utf8"), /The name goes in column 1 \("1\. Oslo S → Myrdal"\); no standalone Rank column\./);
 });
 
 test("grug-pages Iteration 4 tables: real row headers, unbroken header labels, seam-free sticky pair, and short-heading rule", () => {
-	const baseLayout = readFileSync(new URL("../sites/grug-pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
-	const globalCss = readFileSync(new URL("../sites/grug-pages/src/styles/global.css", import.meta.url), "utf8");
-	const grugPageSkill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	const baseLayout = readFileSync(new URL("../sites/pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
+	const globalCss = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
+	const grugPageSkill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 
 	// Identity cells are swapped for <th scope="row"> (attributes + children kept), so a11y trees expose `rowheader`
 	assert.match(baseLayout, /const toRowHeader = \(cell\) =>/);
@@ -972,12 +970,12 @@ test("grug-pages Iteration 4 tables: real row headers, unbroken header labels, s
 	assert.doesNotMatch(baseLayout, /offsetWidth/);
 	assert.match(globalCss, /td:nth-child\(2\)\):not\(\.not-prose, \.not-prose \*\)::before \{[^}]*left: -1px;[^}]*background-color: inherit;/);
 
-	assert.match(readFileSync(new URL("../bots/grug/skills/grug-page/EDITORIAL.md", import.meta.url), "utf8"), /headings of 1–2 words \(under 14 characters\)/);
+	assert.match(readFileSync(new URL("../sites/pages/skills/page/EDITORIAL.md", import.meta.url), "utf8"), /headings of 1–2 words \(under 14 characters\)/);
 });
 
 test("grug-pages table heading planner stays linear on long imported headings and keeps hyphenated words whole", () => {
-	const baseLayout = readFileSync(new URL("../sites/grug-pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
-	const globalCss = readFileSync(new URL("../sites/grug-pages/src/styles/global.css", import.meta.url), "utf8");
+	const baseLayout = readFileSync(new URL("../sites/pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
+	const globalCss = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
 	const render = (text: string) =>
 		planTableHeading(text)
 			.runs.map((run) => (run.nowrap ? `[${run.text}]` : run.text))
@@ -1028,7 +1026,7 @@ test("grug-pages table heading planner stays linear on long imported headings an
 });
 
 test("grug-pages theme button has a 48px hit area without moving the header", () => {
-	const baseLayout = readFileSync(new URL("../sites/grug-pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
+	const baseLayout = readFileSync(new URL("../sites/pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
 	const button = baseLayout.match(/<button\s+id="theme-toggle"[\s\S]*?<\/button>/)?.[0] ?? "";
 	assert.ok(button, "theme toggle button present");
 	// The button itself is 48×48; -m-2 keeps its layout footprint at the 32×32 visual chip
@@ -1092,9 +1090,9 @@ test("grug-page image fetcher: public raster images only, sniffed from bytes, ca
 });
 
 test("grug-pages Figure: portraits fit on screen, credits are 48px touch targets, slot matches gutters, paper surface opt-in", () => {
-	const figure = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Figure.astro", import.meta.url), "utf8");
-	const cli = readFileSync(new URL("../sites/grug-pages/bin/grug-page.mjs", import.meta.url), "utf8");
-	const skill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	const figure = readFileSync(new URL("../sites/pages/src/components/mdx/Figure.astro", import.meta.url), "utf8");
+	const cli = readFileSync(new URL("../sites/pages/bin/page.mjs", import.meta.url), "utf8");
+	const skill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 
 	// Portrait height cap, left-aligned, image stays width:100%/height:auto, sizes=auto with a responsive fallback
 	assert.match(figure, /--figure-ratio: \$\{r\}; width: min\(100%, calc\(min\(65svh, 34rem\) \* var\(--figure-ratio\)\)\);/);
@@ -1138,7 +1136,7 @@ test("grug-pages Carousel: stacked without JS, one settled slide with JS, lazy s
 		CAROUSEL_MAX_SLIDES,
 		CAROUSEL_SMALL_FILL,
 		CAROUSEL_TOO_MANY,
-	} = await import("../sites/grug-pages/lib/carousel.mjs");
+	} = await import("../sites/pages/lib/carousel.mjs");
 	const figure = (width: number, height: number, alt: string) =>
 		`<figure class="not-prose my-8" style="--figure-ratio: 0.6; width: min(100%, 1rem);" data-portrait="true"><picture>` +
 		`<source srcset="a.avif 480w" type="image/avif" sizes="auto, (min-width: 48rem) 44rem, calc(100vw - 2.5rem)">` +
@@ -1309,11 +1307,11 @@ test("grug-pages Carousel: stacked without JS, one settled slide with JS, lazy s
 		assert.equal(gate.pointerUp({ ...touch(100), pointerId: 8 }), false, "another pointer's lift doesn't press");
 	}
 
-	const component = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Carousel.astro", import.meta.url), "utf8");
-	const css = readFileSync(new URL("../sites/grug-pages/src/styles/global.css", import.meta.url), "utf8");
-	const index = readFileSync(new URL("../sites/grug-pages/src/components/mdx/index.ts", import.meta.url), "utf8");
-	const cli = readFileSync(new URL("../sites/grug-pages/bin/grug-page.mjs", import.meta.url), "utf8");
-	const skill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	const component = readFileSync(new URL("../sites/pages/src/components/mdx/Carousel.astro", import.meta.url), "utf8");
+	const css = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
+	const index = readFileSync(new URL("../sites/pages/src/components/mdx/index.ts", import.meta.url), "utf8");
+	const cli = readFileSync(new URL("../sites/pages/bin/page.mjs", import.meta.url), "utf8");
+	const skill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 
 	assert.match(index, /export \{ default as Carousel \} from "\.\/Carousel\.astro";/);
 	// Region, slide groups "N of M", polite status, labelled buttons wired to the strip, 48px touch targets
@@ -1380,7 +1378,7 @@ test("grug-pages Carousel: stacked without JS, one settled slide with JS, lazy s
 	assert.match(cli, /const PANORAMA_MIN_SHORT_EDGE = 700;/);
 	assert.match(cli, /Fetch a larger original or variant of the same image from the same source/);
 	assert.match(cli, /const SIZES_FILE = "\.sizes\.json";/);
-	assert.match(cli, /GRUG_PAGE_LINTED: JSON\.stringify\(covered\),/);
+	assert.match(cli, /PAGES_LINTED: JSON\.stringify\(covered\),/);
 	assert.match(cli, /figureTags\(body\)/);
 	assert.match(component, /if \(!linted\.includes\(`\$\{slug\}\\n\$\{label\.trim\(\)\}`\)\)/);
 	assert.match(component, /this\.goTo = \(i: number\) => \{/);
@@ -1389,13 +1387,13 @@ test("grug-pages Carousel: stacked without JS, one settled slide with JS, lazy s
 	assert.match(component, /strip\.addEventListener\("pointercancel", \(\) => \(photoTap = null\)\);/);
 	assert.match(component, /this\.goTo\?\.\(tap\.slide\);\n\s*viewer\.open\(link, \{ tap: true \}\);/);
 	assert.ok(skill.includes(CAROUSEL_TOO_MANY));
-	assert.match(readFileSync(new URL("../bots/grug/skills/grug-page/EDITORIAL.md", import.meta.url), "utf8"), /One sentence, under 100 characters, one job/);
+	assert.match(readFileSync(new URL("../sites/pages/skills/page/EDITORIAL.md", import.meta.url), "utf8"), /One sentence, under 100 characters, one job/);
 	assert.match(skill, /Never write page-local components for UI the template owns/);
 });
 
 test("grug-pages photo viewer: fit, panorama and tall openings, bounded zoom and pan, swipes, and markup", async () => {
 	const { canPan, clampView, fillView, fitView, lockGesture, openingView, panBy, pickSource, releaseGesture, scaleLimits, toggleZoom, zoomAt } =
-		await import("../sites/grug-pages/lib/lightbox.mjs");
+		await import("../sites/pages/lib/lightbox.mjs");
 	const phone = { w: 390, h: 844 };
 	const desktop = { w: 1280, h: 800 };
 	const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.01, `${a} ≈ ${b}`);
@@ -1487,11 +1485,11 @@ test("grug-pages photo viewer: fit, panorama and tall openings, bounded zoom and
 	assert.equal(pickSource(sources, 700).w, 800);
 	assert.equal(pickSource(sources, 5000).w, 1024);
 
-	const figure = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Figure.astro", import.meta.url), "utf8");
-	const layout = readFileSync(new URL("../sites/grug-pages/src/layouts/ReportLayout.astro", import.meta.url), "utf8");
-	const client = readFileSync(new URL("../sites/grug-pages/lib/lightbox-client.js", import.meta.url), "utf8");
-	const css = readFileSync(new URL("../sites/grug-pages/src/styles/global.css", import.meta.url), "utf8");
-	const skill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	const figure = readFileSync(new URL("../sites/pages/src/components/mdx/Figure.astro", import.meta.url), "utf8");
+	const layout = readFileSync(new URL("../sites/pages/src/layouts/ReportLayout.astro", import.meta.url), "utf8");
+	const client = readFileSync(new URL("../sites/pages/lib/lightbox-client.js", import.meta.url), "utf8");
+	const css = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
+	const skill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 
 	// Every Figure links to its largest file (no-JS viewer) with an accessible name; zoom={false} opts out
 	assert.match(figure, /zoom = true/);
@@ -1561,7 +1559,7 @@ test("grug-pages photo viewer: fit, panorama and tall openings, bounded zoom and
 	assert.doesNotMatch(client, /scale\(\$\{view\.scale\}\)/);
 	// Carousel photo taps open once
 	assert.match(client, /if \(performance\.now\(\) - tapOpenedAt < 700\) return;/);
-	assert.match(client, /window\.grugViewer = \{ open \};/);
+	assert.match(client, /window\.pageViewer = \{ open \};/);
 	assert.match(client, /carousel\.goTo\(items\.indexOf\(target\)\)/);
 	assert.match(client, /if \(key === "\+" \|\| key === "="\) centreZoom\(1\.5\);/);
 	assert.match(client, /if \(event\.ctrlKey\) \{\n\s*setView\(zoomAt\(/);
@@ -1604,10 +1602,10 @@ test("grug-pages tables: row headers and number-unit spacing at build time, comp
 		`<td title="4 h">1.&nbsp;Oslo ~4&nbsp;h&nbsp;40&nbsp;min, 20.2&nbsp;km, 1,222&nbsp;m) NOK&nbsp;2,698 or 2,698&nbsp;NOK, 1 more</td>`,
 	);
 
-	const component = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Table.astro", import.meta.url), "utf8");
-	const css = readFileSync(new URL("../sites/grug-pages/src/styles/global.css", import.meta.url), "utf8");
-	const index = readFileSync(new URL("../sites/grug-pages/src/components/mdx/index.ts", import.meta.url), "utf8");
-	const skill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	const component = readFileSync(new URL("../sites/pages/src/components/mdx/Table.astro", import.meta.url), "utf8");
+	const css = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
+	const index = readFileSync(new URL("../sites/pages/src/components/mdx/index.ts", import.meta.url), "utf8");
+	const skill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 	assert.match(component, /keepUnitsTogether\(withRowHeaders\(await Astro\.slots\.render\("default"\)\)\)/);
 	assert.match(component, /<table \{\.\.\.props\} set:html=\{html\} \/>/);
 	assert.match(component, /<div class="table-compact">\n\s*<slot \/>/);
@@ -1625,15 +1623,15 @@ test("grug-pages tables: row headers and number-unit spacing at build time, comp
 });
 
 test("grug-pages report: answer-first opening, Contents with nested legs and Sources, skip link and focus on jumps", () => {
-	const report = readFileSync(new URL("../sites/grug-pages/src/layouts/ReportLayout.astro", import.meta.url), "utf8");
-	const base = readFileSync(new URL("../sites/grug-pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
-	const statGrid = readFileSync(new URL("../sites/grug-pages/src/components/mdx/StatGrid.astro", import.meta.url), "utf8");
-	const stat = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Stat.astro", import.meta.url), "utf8");
-	const sources = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Sources.astro", import.meta.url), "utf8");
-	const details = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Details.astro", import.meta.url), "utf8");
-	const figure = readFileSync(new URL("../sites/grug-pages/src/components/mdx/Figure.astro", import.meta.url), "utf8");
-	const css = readFileSync(new URL("../sites/grug-pages/src/styles/global.css", import.meta.url), "utf8");
-	const skill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
+	const report = readFileSync(new URL("../sites/pages/src/layouts/ReportLayout.astro", import.meta.url), "utf8");
+	const base = readFileSync(new URL("../sites/pages/src/layouts/BaseLayout.astro", import.meta.url), "utf8");
+	const statGrid = readFileSync(new URL("../sites/pages/src/components/mdx/StatGrid.astro", import.meta.url), "utf8");
+	const stat = readFileSync(new URL("../sites/pages/src/components/mdx/Stat.astro", import.meta.url), "utf8");
+	const sources = readFileSync(new URL("../sites/pages/src/components/mdx/Sources.astro", import.meta.url), "utf8");
+	const details = readFileSync(new URL("../sites/pages/src/components/mdx/Details.astro", import.meta.url), "utf8");
+	const figure = readFileSync(new URL("../sites/pages/src/components/mdx/Figure.astro", import.meta.url), "utf8");
+	const css = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
+	const skill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 
 	// Opening: 20px header padding and article gap on phones; tags are one muted line, not pills
 	assert.match(report, /<header class="border-b border-stone-950\/8 pb-5 sm:pb-7/);
@@ -1684,7 +1682,7 @@ test("grug-pages report: answer-first opening, Contents with nested legs and Sou
 	assert.match(base, /px-1 py-2 text-stone-600 pointer-coarse:-my-1 pointer-coarse:inline-flex pointer-coarse:min-h-12/);
 	assert.equal(report.match(/pointer-coarse:-my-2 pointer-coarse:inline-flex pointer-coarse:min-h-12 pointer-coarse:items-center/g)?.length, 2);
 	// Theme: storage failing never skips the system theme
-	assert.match(base, /let stored = null;\n\s*try \{\n\s*stored = localStorage\.getItem\("grug-theme"\);\n\s*\} catch \{\}\n\s*const dark =/);
+	assert.match(base, /let stored = null;\n\s*try \{\n\s*stored = localStorage\.getItem\(themeKey\);\n\s*\} catch \{\}\n\s*const dark =/);
 	// Sources: real heading sizes, readable markers, visible focus
 	assert.match(sources, /<h2 id="sources-heading" class="text-xl\/7 font-semibold[^"]*sm:text-2xl\/8/);
 	assert.match(sources, /\[&_li::marker\]:text-stone-600 dark:\[&_li::marker\]:text-stone-400/);
@@ -1697,7 +1695,7 @@ test("grug-pages report: answer-first opening, Contents with nested legs and Sou
 	// priority: the opening photo loads first
 	assert.match(figure, /const loading = priority \? "eager" : "lazy";/);
 	assert.match(figure, /const fetchpriority = priority \? "high" : undefined;/);
-	const editorial = readFileSync(new URL("../bots/grug/skills/grug-page/EDITORIAL.md", import.meta.url), "utf8");
+	const editorial = readFileSync(new URL("../sites/pages/skills/page/EDITORIAL.md", import.meta.url), "utf8");
 	assert.match(editorial, /\| Lead paragraph \| What it is and how it works, in 2–4 sentences\. First thing in the body\./);
 	assert.match(editorial, /The opening photo high on screen one gets `priority`\. Only one\./);
 	assert.match(editorial, /Share card text: route or subject, size, answer\. Under 160 chars\./);

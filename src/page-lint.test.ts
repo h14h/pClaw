@@ -4,8 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { isoDate, lintPage } from "../sites/grug-pages/lib/page-lint.mjs";
-import { REMOTE_PAGES_GUIDANCE } from "./prompts.ts";
+import { isoDate, lintPage } from "../sites/pages/lib/page-lint.mjs";
+import { PAGES_GUIDANCE } from "./prompts.ts";
 
 /** A page that passes every editorial lint rule; each test breaks one thing. */
 const GOOD = `---
@@ -124,11 +124,10 @@ test("page lint: Sources link only the title; checked is the latest check on the
 	assert.equal(isoDate("Smarch 3, 2026"), null);
 });
 
-test("grug-page review: fresh reviewer gets EDITORIAL.md and a read-only copy; never edits; skips on timeout", () => {
+test("page review: fresh reviewer gets EDITORIAL.md and a read-only copy; never edits; skips on timeout", () => {
 	const root = mkdtempSync(join(tmpdir(), "grug-review-test-"));
 	try {
-		const bin = new URL("../sites/grug-pages/bin/grug-page.mjs", import.meta.url).pathname;
-		const skillsDir = new URL("../bots/grug/skills", import.meta.url).pathname;
+		const bin = new URL("../sites/pages/bin/page.mjs", import.meta.url).pathname;
 		const pageDir = join(root, "work", "pages", "norway");
 		mkdirSync(pageDir, { recursive: true });
 		const page = GOOD.replace('subtitle: "Take two days if you can and sleep in Flåm."\n', "");
@@ -153,7 +152,7 @@ else {
 		const run = (env: Record<string, string>) =>
 			spawnSync(process.execPath, [bin, "review", "norway"], {
 				encoding: "utf8",
-				env: { ...process.env, GRUG_PAGES_WORK_DIR: join(root, "work"), GRUG_MUSE_BIN: fake, GRUG_SKILLS_DIR: skillsDir, PROMPT_LOG: log, ...env },
+				env: { ...process.env, PAGES_WORK_DIR: join(root, "work"), PAGES_MUSE_BIN: fake, PAGES_BRAND: "grug", PAGES_CONFIG: "/nonexistent", PROMPT_LOG: log, ...env },
 			});
 
 		const noBrief = run({});
@@ -167,7 +166,10 @@ else {
 		assert.equal(readFileSync(join(pageDir, "index.mdx"), "utf8"), page, "the page is never edited");
 		const prompt = readFileSync(log, "utf8");
 		assert.match(prompt, /--- BEGIN ORIGINAL BRIEF \(what the reader asked for\) ---\nResearch Norway in a Nutshell from Oslo and build a page\.\n--- END ORIGINAL BRIEF ---/);
-		assert.match(prompt, /--- BEGIN EDITORIAL\.md \(the rubric\) ---\n# Grug page editorial rules/);
+		assert.match(prompt, /--- BEGIN EDITORIAL\.md \(the rubric\) ---\n# Page editorial rules/);
+		// The reviewer checks against this bot's voice too, so voice is never a finding.
+		assert.match(prompt, /one page \("norway"\) on Grug Artifacts/);
+		assert.match(prompt, /--- BEGIN VOICE\.md \(how this site's pages sound; copy in this voice is correct, not a finding\) ---\n# Grug's voice/);
 		// Decisions before copy: verify what the reader will act on, the current lineup, routes and thresholds
 		assert.match(prompt, /1\. Decisions first\. Read the original brief\. Identify the two decisions the reader is most likely to act on\. Verify them end to end\./);
 		assert.match(prompt, /open the maker's current lineup and confirm the exact generation, market, configuration, availability, and complete price/);
@@ -185,17 +187,17 @@ else {
 		writeFileSync(other, "Compare e-ink tablets.\n");
 		const flagged = spawnSync(process.execPath, [bin, "review", "--brief-file", other, "norway"], {
 			encoding: "utf8",
-			env: { ...process.env, GRUG_PAGES_WORK_DIR: join(root, "work"), GRUG_MUSE_BIN: fake, GRUG_SKILLS_DIR: skillsDir, PROMPT_LOG: log },
+			env: { ...process.env, PAGES_WORK_DIR: join(root, "work"), PAGES_MUSE_BIN: fake, PAGES_BRAND: "grug", PAGES_CONFIG: "/nonexistent", PROMPT_LOG: log },
 		});
 		assert.equal(flagged.status, 0, flagged.stderr);
 		assert.match(readFileSync(log, "utf8"), /--- BEGIN ORIGINAL BRIEF[^\n]*\nCompare e-ink tablets\./);
 		// The lint's findings go along, so the reviewer spends its time on judgment
 		assert.match(prompt, /Lint already flags these[^\n]*\n\s+- No subtitle\./);
 		assert.match(prompt, /^MUST FIX$/m);
-		assert.match(prompt, /CWD=.*grug-review-/);
+		assert.match(prompt, /CWD=.*page-review-/);
 		assert.doesNotMatch(prompt, /CWD=.*pages\/norway/);
 
-		const hung = run({ FAKE_MODE: "hang", GRUG_REVIEW_TIMEOUT_MS: "300" });
+		const hung = run({ FAKE_MODE: "hang", PAGES_REVIEW_TIMEOUT_MS: "300" });
 		assert.equal(hung.status, 0);
 		assert.match(hung.stdout, /^REVIEW SKIPPED norway: timed out after 0s\. Self-check against EDITORIAL\.md, then lint and build\./);
 	} finally {
@@ -203,17 +205,17 @@ else {
 	}
 });
 
-test("grug-page skill: EDITORIAL.md is the one source of editorial rules; workflow runs review after polish", () => {
-	const skill = readFileSync(new URL("../bots/grug/skills/grug-page/SKILL.md", import.meta.url), "utf8");
-	const editorial = readFileSync(new URL("../bots/grug/skills/grug-page/EDITORIAL.md", import.meta.url), "utf8");
-	assert.match(skill, /## Editorial rules: read EDITORIAL\.md first/);
-	assert.match(skill, /~\/\.config\/muse\/skills\/grug-page\/EDITORIAL\.md/);
-	const steps = ["grug-page polish <slug>", "grug-page review <slug>", "Fix every MUST FIX yourself", "grug-page lint <slug>", "grug-page build <slug>", "grug-page preview <slug> --daemon"];
+test("page skill: EDITORIAL.md is the one source of editorial rules; workflow runs review after polish", () => {
+	const skill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
+	const editorial = readFileSync(new URL("../sites/pages/skills/page/EDITORIAL.md", import.meta.url), "utf8");
+	assert.match(skill, /## Editorial rules: read EDITORIAL\.md and `page voice` first/);
+	assert.match(skill, /`EDITORIAL\.md`, next to this file\. Read it before drafting\./);
+	const steps = ["page polish <slug>", "page review <slug>", "Fix every MUST FIX yourself", "page lint <slug>", "page build <slug>", "page preview <slug> --daemon", "call it with the slug first"];
 	const workflow = skill.slice(skill.indexOf("## Required workflow"));
 	const at = steps.map((step) => workflow.indexOf(step));
 	assert.ok(at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1]!)), `workflow order: ${at.join(", ")}`);
 	assert.match(skill, /never invent a fact, number, date or URL to satisfy a finding/);
-	assert.match(skill, /`review`, `lint`, `unslop`/);
+	assert.match(skill, /`review`, `lint`, `unslop`, the voice pass/);
 	// Rules moved out of SKILL.md, not copied
 	assert.doesNotMatch(skill, /## Screen one|Never use a standalone `Rank`|Keep column headings short/);
 	for (const heading of ["## Page anatomy, in order", "## Each block adds something new", "## Claim precision", "## Images", "## Components", "## Voice", "## Self-check before build"]) {
@@ -224,7 +226,7 @@ test("grug-page skill: EDITORIAL.md is the one source of editorial rules; workfl
 	assert.match(editorial, /Put the qualifying configuration, the actionable total, and any sale expiry together/);
 	assert.match(editorial, /Each day gets one default route and one default evening stop/);
 	assert.match(editorial, /Opening stats: keep one only if it changes what the reader does, and only with a source or date in its note\./);
-	assert.match(skill, /Save the request you were given, word for word, as `~\/work\/pages\/<slug>\/\.brief\.md`/);
+	assert.match(skill, /Save the request you were given, word for word, as `pages\/<slug>\/\.brief\.md`/);
 	assert.match(skill, /reread the final page against `\.brief\.md`\. For each requested decision, write down the one action the reader should take and its source, and confirm the subtitle, lead, share summary \(`summary`\), decision table, and action section all give that same answer\./);
 	assert.match(skill, /open the purchase or booking link and confirm the exact date with time zone, the configuration, and the cutoff/);
 	assert.match(editorial, /A cited comparative verdict covers only the models or generations the source tested\./);
@@ -233,7 +235,7 @@ test("grug-page skill: EDITORIAL.md is the one source of editorial rules; workfl
 	assert.match(editorial, /Official spellings with diacritics for places and names: Belém, São Vicente, Nærøyfjord\./);
 	assert.match(skill, /At `320` wide, check the first screen and the widest table/);
 	assert.match(editorial, /Fjord Tours' "From 2,698 NOK" was the cheapest of 32 routes; Oslo → Bergen one way was 3,131 NOK\./);
-	// Remote workers get the same order in their prompt
-	assert.match(REMOTE_PAGES_GUIDANCE, /save the request you were given, word for word, as `~\/work\/pages\/<slug>\/\.brief\.md`, then write/);
-	assert.match(REMOTE_PAGES_GUIDANCE, /EDITORIAL\.md` rules -> `grug-page polish <slug>` -> `grug-page review <slug>`, then fix every MUST FIX yourself \(never inventing facts\) and reread the final page against `\.brief\.md`: for each requested decision, the subtitle, lead, share summary, decision table, and action section give the same one action, and any sale, booking, or cutoff date is confirmed at its link with time zone and configuration -> `grug-page build <slug>` \(fix its WARN lines\)/);
+	// Every bot's workers get the same order in their prompt
+	assert.match(PAGES_GUIDANCE, /save the request you were given, word for word, as `pages\/<slug>\/\.brief\.md`, then write/);
+	assert.match(PAGES_GUIDANCE, /EDITORIAL\.md` rules in this bot's voice \(`page voice`\) -> `page polish <slug>` -> `page review <slug>`, then fix every MUST FIX yourself \(never inventing facts\) and reread the final page against `\.brief\.md`: for each requested decision, the subtitle, lead, share summary, decision table, and action section give the same one action, and any sale, booking, or cutoff date is confirmed at its link with time zone and configuration -> `page build <slug>` \(fix its WARN lines\)/);
 });

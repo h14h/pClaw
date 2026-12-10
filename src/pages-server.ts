@@ -1,15 +1,15 @@
 /**
- * Dedicated static-only HTTP server for published grug-pages.
+ * Dedicated static-only HTTP server for published pages (Grug's, on grug-host).
  *
- * Reuses `sites/grug-pages/lib/static-handler.mjs` directly so production pages
+ * Reuses `sites/pages/lib/static-handler.mjs` directly so production pages
  * serve the exact same CSP, security headers, MIME types, dotfile blocking, and
- * realpath confinement as `grug-page preview`.
+ * realpath confinement as `page preview`.
  */
 import { createReadStream, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
-import { createStaticHandler, mimeTypeFor, resolveSafeFile, SECURITY_HEADERS } from "../sites/grug-pages/lib/static-handler.mjs";
+import { createStaticHandler, mimeTypeFor, resolveSafeFile, SECURITY_HEADERS } from "../sites/pages/lib/static-handler.mjs";
 import { PAGES_CODE } from "./config.ts";
 import { ShareLinks } from "./share-links.ts";
 
@@ -169,13 +169,13 @@ export function ownerHtml(html: string, code: string, links: ShareLinks): string
 }
 
 /**
- * The shared view of a page: rewritten like any text, marked `data-grug-shared`, and with the owner's navigation
+ * The shared view of a page: rewritten like any text, marked `data-shared`, and with the owner's navigation
  * (links the layouts mark `data-owner-nav`) defused. "All pages" links lose their href and hide; the header mark
  * stays but stops being a link. The page's own script puts them back for the owner (see BaseLayout.astro).
  */
 export function shareHtml(html: string, target: { code: string; slug: string }, token: string): string {
 	return rewriteForShare(html.replace(SHARE_COPY_ELEMENT, "").replace(SHARE_LINKS_MAP, "$1{}$2"), target, token)
-		.replace(/<html\b/i, "<html data-grug-shared")
+		.replace(/<html\b/i, "<html data-shared")
 		.replace(/<a\b[^>]*\bdata-owner-nav\b[^>]*>/gi, (tag) => {
 			const withoutHref = tag.replace(/\s+href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
 			const isHome = /\bdata-owner-nav\s*=\s*["']?home\b/i.test(tag);

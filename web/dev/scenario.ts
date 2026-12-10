@@ -170,8 +170,9 @@ const seeds: Seed[] = [
 	{ id: 'prompts/compaction.md', group: 'prompts', name: 'Summarizing', path: 'src/prompts/compaction.md', description: 'How the earlier part of a long conversation gets summarized when it is compacted.' },
 	{ id: 'formatting/discord.md', group: 'formatting', name: 'Discord', path: 'src/prompts/formatting/discord.md', description: 'How to write for Discord: its markdown, message length, mentions.' },
 	{ id: 'formatting/terminal.md', group: 'formatting', name: 'Terminal', path: 'src/prompts/formatting/terminal.md', description: 'How to write for a plain-text terminal that renders no markdown.' },
-	{ id: 'skills/web-page/SKILL.md', group: 'skills', skill: 'web-page', name: 'SKILL.md', path: 'src/skills/web-page/SKILL.md', description: 'Build a page from the standard template and publish it to the private address.' },
-	{ id: 'skills/web-page/STYLE.md', group: 'skills', skill: 'web-page', name: 'STYLE.md', path: 'src/skills/web-page/STYLE.md', description: 'The page style guide: look, tone, and the pieces a page is built from.' },
+	{ id: 'skills/page/SKILL.md', group: 'skills', skill: 'page', name: 'SKILL.md', path: 'sites/pages/skills/page/SKILL.md', description: 'Build, polish, compile, and visually inspect a page for the shelf.' },
+	{ id: 'skills/page/EDITORIAL.md', group: 'skills', skill: 'page', name: 'EDITORIAL.md', path: 'sites/pages/skills/page/EDITORIAL.md', description: 'Part of the page skill.' },
+	{ id: 'skills/page/VOICE.md', group: 'skills', skill: 'page', name: 'VOICE.md', path: 'sites/pages/brands/pinchy/VOICE.md', description: "How this bot's pages sound. Drafting follows it; review checks against it." },
 	{ id: 'skills/routing-private-services/SKILL.md', group: 'skills', skill: 'routing-private-services', name: 'SKILL.md', path: '~/.claude/skills/routing-private-services/SKILL.md', description: 'Route a local service through a private h14h.link subdomain with DNSimple, Caddy, and Tailscale.' },
 ]
 export const files = new Map<string, FileContent>(

@@ -22,7 +22,7 @@ import type { Notes } from "../extensions/notes.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { jobOf, type WorkerOptions, Workers } from "../extensions/workers.ts";
 import { PUBLISHED, PUBLISHED_SITE, SLUG } from "../pages.ts";
-import { mimeTypeFor, resolveSafeFile, SECURITY_HEADERS } from "../../sites/pinchy-pages/lib/static-handler.mjs";
+import { mimeTypeFor, resolveSafeFile, SECURITY_HEADERS } from "../../sites/pages/lib/static-handler.mjs";
 import { paths } from "../config.ts";
 import { completePairing } from "../t3-client.ts";
 import { FileError } from "./files.ts";

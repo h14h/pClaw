@@ -1,8 +1,9 @@
 /**
  * Web pages workers build. A page is a folder under <work>/pages/<slug>/.
  *
- * Pinchy Pages (src/skills/pinchy-page): `index.mdx`, built by the `pinchy-page` CLI into the Astro site at
- * sites/pinchy-pages. Publishing copies the built site into <work>/.pages-site, which the dashboard serves at /pages/.
+ * Astro pages (the `page` skill, sites/pages/skills/page): `index.mdx`, built by the `page` CLI into the shared Astro
+ * site at sites/pages, wearing this bot's brand pack (sites/pages/brands/<brand>: look and voice). Publishing copies
+ * the built site into <work>/.pages-site, which the dashboard serves at /pages/.
  *
  * Older single-file pages (`index.html` + the template's `style.css`): publishing checks the page and marks it with a
  * `.published` file, and the dashboard serves it from its folder. Getting either kind anywhere else (a subdomain, a
@@ -14,25 +15,35 @@ import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, stat
 import { delimiter, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The Pinchy Pages Astro site and its CLI. */
-export const PINCHY_SITE = fileURLToPath(new URL("../sites/pinchy-pages", import.meta.url));
-/** A directory holding just a `pinchy-page` command, put first on workers' PATH. */
-export const PINCHY_PAGE_PATH = join(PINCHY_SITE, "path");
-/** Where a workspace's published Pinchy Pages site lives, next to its pages/. */
+/** The shared Astro site every bot's pages are built with, and its `page` CLI. */
+export const PAGES_SITE = fileURLToPath(new URL("../sites/pages", import.meta.url));
+/** The `page` skill: one SKILL.md and EDITORIAL.md for every bot. */
+export const PAGE_SKILL = join(PAGES_SITE, "skills", "page");
+/** A directory holding just a `page` command, put first on workers' PATH. */
+export const PAGE_PATH = join(PAGES_SITE, "path");
+/** The brand local pages wear unless config says otherwise. */
+export const DEFAULT_PAGES_BRAND = "pinchy";
+/** Where a workspace's published site lives, next to its pages/. */
 export const PUBLISHED_SITE = ".pages-site";
 
 /**
- * What a worker's `pinchy-page` needs: where pages are (its workspace), where they'll be served (`pagesUrl` split into
- * origin and path), and the command on PATH.
+ * What a worker's `page` needs: its brand, where pages are (its workspace), where they'll be served (`pagesUrl` split
+ * into origin and path), and the command on PATH.
  */
-export function pinchyPagesEnv(workDir: string, pagesUrl: string | undefined, path = process.env.PATH ?? ""): Record<string, string> {
+export function pagesEnv(
+	workDir: string,
+	pagesUrl: string | undefined,
+	brand = DEFAULT_PAGES_BRAND,
+	path = process.env.PATH ?? "",
+): Record<string, string> {
 	const url = new URL(pagesUrl?.trim() || "/pages", "http://localhost");
 	const code = url.pathname.replace(/^\/+|\/+$/g, "") || "pages";
 	return {
-		PINCHY_PAGES_WORK_DIR: workDir,
-		PINCHY_PAGES_CODE: code,
-		...(url.origin === "http://localhost" ? {} : { PINCHY_PAGES_SITE_URL: url.origin }),
-		PATH: path === "" ? PINCHY_PAGE_PATH : `${PINCHY_PAGE_PATH}${delimiter}${path}`,
+		PAGES_BRAND: brand,
+		PAGES_WORK_DIR: workDir,
+		PAGES_CODE: code,
+		...(url.origin === "http://localhost" ? {} : { PAGES_SITE_URL: url.origin }),
+		PATH: path === "" ? PAGE_PATH : `${PAGE_PATH}${delimiter}${path}`,
 	};
 }
 
@@ -103,9 +114,9 @@ export function isSitePage(dir: string): boolean {
  */
 export function checkSitePage(dir: string, slug: string, distDir: string): string[] {
 	const built = join(distDir, slug, "index.html");
-	if (!existsSync(join(distDir, "index.html")) || !existsSync(built)) return [`It isn't built. Run \`pinchy-page build ${slug}\` first.`];
+	if (!existsSync(join(distDir, "index.html")) || !existsSync(built)) return [`It isn't built. Run \`page build ${slug}\` first.`];
 	const source = ["index.mdx", "index.md"].map((name) => join(dir, name)).find((file) => existsSync(file))!;
-	if (statSync(source).mtimeMs > statSync(built).mtimeMs) return [`index.mdx changed after the last build. Run \`pinchy-page build ${slug}\` again.`];
+	if (statSync(source).mtimeMs > statSync(built).mtimeMs) return [`index.mdx changed after the last build. Run \`page build ${slug}\` again.`];
 	return [];
 }
 
@@ -131,7 +142,7 @@ export async function publishPage(
 	if (!SLUG.test(slug)) throw new Error(`"${slug}" isn't a valid slug: lowercase letters, digits, and hyphens.`);
 	const dir = join(workDir, "pages", slug);
 	if (isSitePage(dir)) {
-		const distDir = join(options.siteDir ?? process.env.PINCHY_PAGES_SITE_DIR ?? PINCHY_SITE, "dist");
+		const distDir = join(options.siteDir ?? process.env.PAGES_SITE_DIR ?? PAGES_SITE, "dist");
 		const problems = checkSitePage(dir, slug, distDir);
 		if (problems.length > 0) throw new Error(`Not published:\n- ${problems.join("\n- ")}`);
 		publishSite(workDir, distDir);

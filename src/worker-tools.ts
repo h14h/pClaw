@@ -72,7 +72,7 @@ export default function (pi: ToolApi) {
 			name: "publish_page",
 			label: "Publish page",
 			description:
-				"Publish a web page you built under pages/<slug>/ (see the pinchy-page skill). Checks it, and returns its address " +
+				"Publish a web page you built under pages/<slug>/ (see the page skill). Checks it, and returns its address " +
 				"on the person's private network. Call it again after changing a page.",
 			parameters: obj({ slug: str({ description: "The page's folder name under pages/." }) }, { open: true }),
 			async execute(_id, params: { slug: string }) {

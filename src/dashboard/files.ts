@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSy
 import { homedir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_PAGES_BRAND, PAGE_SKILL, PAGES_SITE } from "../pages.ts";
 import { formattingDir, formattingFile, type PromptName, type PromptResolver, prompts } from "../prompts.ts";
 import type { FileContent, FileSummary } from "./types.ts";
 
@@ -13,10 +14,12 @@ type Entry = Omit<FileSummary, "size" | "modifiedAt"> & { file: string };
 
 /**
  * The markdown files that shape how pclaw behaves, editable from the dashboard: the prompts, the per-app formatting
- * files, and every markdown file in the workers' skills (pclaw's own and config.workerSkills). The list is read fresh
- * each time, so a new file shows up without a restart. Only files on the list can be read or written.
+ * files, and every markdown file in the workers' skills (pclaw's own and config.workerSkills). The page skill also lists
+ * this bot's voice (its brand pack's VOICE.md and POLISH.md), the one part of page writing that differs between bots.
+ * The list is read fresh each time, so a new file shows up without a restart. Only files on the list can be read or
+ * written.
  */
-export function editableFiles(skills: string[], promptResolver?: PromptResolver) {
+export function editableFiles(skills: string[], promptResolver?: PromptResolver, pagesBrand = DEFAULT_PAGES_BRAND) {
 	function entries(): Entry[] {
 		const list: Entry[] = [];
 		const promptMap = promptResolver?.entries() ?? prompts;
@@ -52,6 +55,17 @@ export function editableFiles(skills: string[], promptResolver?: PromptResolver)
 					description: name === "SKILL.md" ? (skillDescription(file) ?? `The ${skill} skill.`) : `Part of the ${skill} skill.`,
 					file,
 				});
+			}
+			if (dir === PAGE_SKILL) {
+				const brand = join(PAGES_SITE, "brands", pagesBrand);
+				const voice: [string, string][] = [
+					["VOICE.md", "How this bot's pages sound. Drafting follows it; review checks against it."],
+					["POLISH.md", "This bot's voice pass, the second step of page polish."],
+				];
+				for (const [name, description] of voice) {
+					const file = join(brand, name);
+					if (existsSync(file)) list.push({ id: `skills/${skill}/${name}`, group: "skills", skill, name, path: display(file), description, file });
+				}
 			}
 		}
 		return list;

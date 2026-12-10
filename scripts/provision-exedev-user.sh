@@ -13,12 +13,13 @@
 #   USER_PAGES_CODE  Per-user 6-24 char lowercase alphanumeric pages code
 #                    (also accepted as 3rd positional arg)
 #   PAGES_SITE_URL   Public pages site origin (default: https://grug.h14h.com)
+#   PAGES_BRAND      Brand pack in sites/pages/brands/ for this VM's pages (default: grug)
 #   SSH_WAIT_SECS    Seconds to wait for the new VM to accept SSH (default: 90)
 #
 # Safe to re-run: skips VM creation if <vmName>.exe.xyz already answers SSH,
 # and installs muse, PDF tools (poppler-utils, pypdf, pdfplumber, pymupdf),
 # headless browser automation (Node 24 + agent-browser + Chromium),
-# grug-pages Astro site + CLI, and user-scope Muse skills idempotently.
+# the shared pages site + `page` CLI (Grug's brand), and user-scope Muse skills idempotently.
 
 set -euo pipefail
 
@@ -143,64 +144,66 @@ ssh "${SSH_OPTS[@]}" "$VM_HOST" '
   fi
 '
 
-# 7. Sync sites/grug-pages template, install deps, write ~/.config/grug-pages.json, and symlink grug-page CLI.
-SITE_SRC="${REPO_ROOT}/sites/grug-pages"
+# 7. Sync the shared pages site (sites/pages), install deps, write ~/.config/pages.json (brand grug), and link the
+#    `page` CLI. `grug-page` stays as an alias for sessions that still know the old name.
+SITE_SRC="${REPO_ROOT}/sites/pages"
+PAGES_BRAND="${PAGES_BRAND:-grug}"
 if [ -d "$SITE_SRC" ]; then
-  echo "==> Syncing grug-pages template to '${VM_HOST}:~/site' and installing npm dependencies"
-  tar -czf - --exclude=node_modules --exclude=dist --exclude=.astro -C "$SITE_SRC" . | \
+  echo "==> Syncing sites/pages to '${VM_HOST}:~/site' and installing npm dependencies"
+  tar -czf - --exclude=node_modules --exclude=dist --exclude=.astro --exclude=src/content/pages -C "$SITE_SRC" . | \
     ssh "${SSH_OPTS[@]}" "$VM_HOST" '
       set -euo pipefail
       mkdir -p "$HOME/site" "$HOME/work/pages" "$HOME/.config" "$HOME/.local/bin"
+      # Drop the site'\''s own files from before the shared site (left behind by an older sync); keep deps, builds and pages.
+      rm -rf "$HOME/site/bin/grug-page.mjs" "$HOME/site/public" "$HOME/site/src/lib/brand.ts" "$HOME/site/src/lib/grug-mark.ts" \
+        "$HOME/site/src/assets/grug-mark.svg" "$HOME/site/src/components/GrugMark.astro"
       tar -xzf - -C "$HOME/site"
-      chmod 755 "$HOME/site/bin/grug-page.mjs"
-      ln -sfn "$HOME/site/bin/grug-page.mjs" "$HOME/.local/bin/grug-page"
+      chmod 755 "$HOME/site/bin/page.mjs"
+      ln -sfn "$HOME/site/bin/page.mjs" "$HOME/.local/bin/page"
+      ln -sfn "$HOME/site/bin/page.mjs" "$HOME/.local/bin/grug-page"
       cd "$HOME/site"
       npm ci --no-audit --no-fund
     '
 
   if [ -n "$USER_PAGES_CODE" ]; then
-    echo "==> Writing ~/.config/grug-pages.json (userCode=${USER_PAGES_CODE}) on '${VM_HOST}'"
-    ssh "${SSH_OPTS[@]}" "$VM_HOST" "USER_PAGES_CODE=$(printf '%q' "$USER_PAGES_CODE") PAGES_SITE_URL=$(printf '%q' "$PAGES_SITE_URL") node -e '
+    echo "==> Writing ~/.config/pages.json (brand=${PAGES_BRAND}, userCode=${USER_PAGES_CODE}) on '${VM_HOST}'"
+    ssh "${SSH_OPTS[@]}" "$VM_HOST" "PAGES_BRAND=$(printf '%q' "$PAGES_BRAND") USER_PAGES_CODE=$(printf '%q' "$USER_PAGES_CODE") PAGES_SITE_URL=$(printf '%q' "$PAGES_SITE_URL") node -e '
       const fs = require(\"node:fs\");
       const path = require(\"node:path\");
       const os = require(\"node:os\");
       const home = os.homedir();
-      const cfgPath = path.join(home, \".config\", \"grug-pages.json\");
+      const cfgPath = path.join(home, \".config\", \"pages.json\");
       fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
       const cfg = {
+        brand: process.env.PAGES_BRAND,
         userCode: process.env.USER_PAGES_CODE,
         siteUrl: process.env.PAGES_SITE_URL,
         workDir: path.join(home, \"work\"),
         siteDir: path.join(home, \"site\"),
       };
       fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + \"\\n\", { mode: 0o600 });
+      fs.rmSync(path.join(home, \".config\", \"grug-pages.json\"), { force: true });
     '"
   else
-    echo "    Note: USER_PAGES_CODE not provided; skipping ~/.config/grug-pages.json write."
+    echo "    Note: USER_PAGES_CODE not provided; skipping ~/.config/pages.json write."
   fi
-else
-  echo "Warning: sites/grug-pages not found at '${SITE_SRC}'; skipping site provisioning." >&2
-fi
 
-# 8. Install user-scope Muse skills (grug-page, unslop, ultracave) idempotently.
-SKILLS_SRC="${REPO_ROOT}/bots/grug/skills"
-if [ -d "$SKILLS_SRC" ]; then
-  echo "==> Installing user-scope Muse skills (grug-page, unslop, ultracave) on '${VM_HOST}'"
-  tar -czf - -C "$SKILLS_SRC" grug-page unslop ultracave | \
-    ssh "${SSH_OPTS[@]}" "$VM_HOST" '
-      set -euo pipefail
-      tmp_skills=$(mktemp -d)
-      trap '\''rm -rf "$tmp_skills"'\'' EXIT
-      tar -xzf - -C "$tmp_skills"
-      if [ -x "$HOME/.local/bin/muse" ]; then
-        for skill in grug-page unslop ultracave; do
-          "$HOME/.local/bin/muse" skills install "$tmp_skills/$skill" --scope user --name "$skill" --force
-        done
-        "$HOME/.local/bin/muse" skills list --source user --json
-      else
-        echo "Warning: skipping grug-page/unslop/ultracave Muse skill install (muse binary missing)." >&2
-      fi
-    '
+  # 8. Install the shared `page` skill as a user-scope Muse skill; remove the Grug-only ones it replaces.
+  echo "==> Installing the user-scope Muse skill 'page' on '${VM_HOST}'"
+  ssh "${SSH_OPTS[@]}" "$VM_HOST" '
+    set -euo pipefail
+    if [ -x "$HOME/.local/bin/muse" ]; then
+      "$HOME/.local/bin/muse" skills install "$HOME/site/skills/page" --scope user --name page --force
+      for old in grug-page unslop ultracave; do
+        if [ -d "$HOME/.config/muse/skills/$old" ]; then "$HOME/.local/bin/muse" skills uninstall "$old" >/dev/null; fi
+      done
+      "$HOME/.local/bin/muse" skills list --source user --json
+    else
+      echo "Warning: skipping the page Muse skill install (muse binary missing)." >&2
+    fi
+  '
+else
+  echo "Warning: sites/pages not found at '${SITE_SRC}'; skipping site provisioning." >&2
 fi
 
 cat <<EOF

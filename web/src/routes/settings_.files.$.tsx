@@ -7,7 +7,7 @@ import { Editor } from '../editor'
 import { FileName, FileSide } from '../files'
 import { Shell, Tag } from '../ui'
 
-// One file open at a time, filling the window. The id is the rest of the URL: /settings/files/skills/pinchy-page/EDITORIAL.md.
+// One file open at a time, filling the window. The id is the rest of the URL: /settings/files/skills/page/EDITORIAL.md.
 export const Route = createFileRoute('/settings_/files/$')({
   loader: ({ context, params }) =>
     Promise.all([context.queryClient.ensureQueryData(settingsQuery()), context.queryClient.ensureQueryData(fileQuery(params._splat ?? ''))]),

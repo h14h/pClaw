@@ -72,7 +72,8 @@ export function musePreamble(options: {
 }): string {
 	const workerPrompt = filterWorkerPrompt(readFileSync(options.promptFile, "utf8"), {
 		remote: options.remote,
-		allowPages: options.allowPages,
+		// Remote VMs build pages only when asked to; local workers do unless pages are off.
+		allowPages: options.remote === true ? options.allowPages === true : options.allowPages !== false,
 	});
 	if (options.remote === true) {
 		const remoteAllowPages = options.allowPages === true;
@@ -83,7 +84,7 @@ export function musePreamble(options: {
 			"Don't schedule anything (no cron jobs or reminders): pclaw handles follow-ups.",
 			...(remoteAllowPages
 				? [
-						"For multi-option comparisons, multi-claim fact-checks, deep explainers, guides/itineraries, or interactive tools (not quick single-fact lookups or short answers), use `read_skill` for `grug-page` to build or edit an existing Astro page in place instead of writing a `.md` file, then report only the built `slug` and a one-line TL;DR so pclaw can publish it.",
+						"For multi-option comparisons, multi-claim fact-checks, deep explainers, guides/itineraries, or interactive tools (not quick single-fact lookups or short answers), use `read_skill` for `page` to build or edit an existing Astro page in place instead of writing a `.md` file, then report only the built `slug` and a one-line TL;DR so pclaw can publish it.",
 					]
 				: []),
 			"Put files you create in this workspace directory and report their exact paths so pclaw can send them to the user.",
@@ -92,7 +93,7 @@ export function musePreamble(options: {
 	}
 	const allowPages = options.allowPages !== false;
 	const cli = `${process.execPath} ${options.cliFile}`;
-	const visibleSkills = allowPages ? options.skills : options.skills.filter((dir) => basename(dir) !== "pinchy-page");
+	const visibleSkills = allowPages ? options.skills : options.skills.filter((dir) => basename(dir) !== "page");
 	const skills = visibleSkills
 		.map((dir) => {
 			const file = join(dir, "SKILL.md");

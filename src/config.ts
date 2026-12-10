@@ -180,7 +180,7 @@ export type Config = {
 	workerQuickThinkingLevel: ModelThinkingLevel;
 	workerTimeoutMinutes: number;
 	/**
-	 * Skills workers can use besides pclaw's own (src/skills/): folders with a SKILL.md, e.g. a publishing skill kept with
+	 * Skills workers can use besides pclaw's own (the `page` skill in sites/pages/skills/): folders with a SKILL.md, e.g. a publishing skill kept with
 	 * your own scripts. A leading ~ is your home folder. Their markdown files are editable from the dashboard.
 	 */
 	workerSkills: string[];
@@ -195,6 +195,8 @@ export type Config = {
 	dashboardPort: number;
 	/** Where published pages are reachable, as the person would open them. Unset disables publish_page unless pagePublisher is set. */
 	pagesUrl?: string;
+	/** Which brand pack in sites/pages/brands/ local workers' pages wear (look and voice). Defaults to "pinchy"; Grug's VMs set theirs when provisioned. */
+	pagesBrand?: string;
 	/** Dedicated static-only HTTP server port (bound strictly to 127.0.0.1) for serving published pages. */
 	pagesPort?: number;
 	/** Root directory on disk where published pages live (`<pagesDir>/<pagesCode>/`). Defaults to `join(home, "published-pages")`. */
@@ -361,6 +363,7 @@ export function loadConfig(): Config {
 		workerThinkingLevel: env.PCLAW_WORKER_THINKING as ModelThinkingLevel | undefined,
 		dashboardPort: env.PCLAW_DASHBOARD_PORT === undefined ? undefined : Number(env.PCLAW_DASHBOARD_PORT),
 		pagesUrl: env.PCLAW_PAGES_URL,
+		pagesBrand: env.PCLAW_PAGES_BRAND,
 		pagesPort: env.PCLAW_PAGES_PORT === undefined ? undefined : Number(env.PCLAW_PAGES_PORT),
 		pagesDir: env.PCLAW_PAGES_DIR,
 		tavilyApiKey: env.TAVILY_API_KEY,

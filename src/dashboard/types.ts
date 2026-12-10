@@ -168,14 +168,14 @@ export type SearchSettings = {
 export type SearchUpdate = { search?: string; pages?: string };
 
 export type FileSummary = {
-	/** "prompts/front.md", "formatting/discord.md", "skills/pinchy-page/EDITORIAL.md". */
+	/** "prompts/front.md", "formatting/discord.md", "skills/page/EDITORIAL.md". */
 	id: string;
 	/**
 	 * prompts: the front model's and workers' prompts, and the instructions for the notes pass and summarizing.
 	 * formatting: how to format messages for one chat app. skills: workers' skills, each a folder of markdown files.
 	 */
 	group: "prompts" | "formatting" | "skills";
-	/** For skill files: the skill's name ("pinchy-page"). Its SKILL.md comes first. */
+	/** For skill files: the skill's name ("page"). Its SKILL.md comes first. */
 	skill?: string;
 	/** Short label: "Front prompt", "Discord", "SKILL.md". */
 	name: string;

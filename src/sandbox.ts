@@ -409,7 +409,7 @@ export function validateStagedPages(stagingDir: string, slug: string): { fileCou
 	}
 	const slugIndex = join(root, slug, "index.html");
 	if (!existsSync(slugIndex) || !lstatSync(slugIndex).isFile()) {
-		throw new Error(`Published pages missing required "${slug}/index.html". Did the worker run \`grug-page build ${slug}\`?`);
+		throw new Error(`Published pages missing required "${slug}/index.html". Did the worker run \`page build ${slug}\`?`);
 	}
 	if (problems.length > 0) {
 		throw new Error(`Published pages blocked by external asset check:\n- ${problems.join("\n- ")}`);

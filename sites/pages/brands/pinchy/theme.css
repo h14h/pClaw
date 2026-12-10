@@ -1,0 +1,128 @@
+/* Pinchy Pages: sand and deep water, sea glass, coral, tide lines, a ripple. Imported by src/styles/global.css. */
+
+@theme {
+  /* Sand and deep water: dry-sand paper, a sea-glass link colour, and coral for Pinchy himself. */
+  --color-paper: #fbf7ef;
+  --color-paper-subtle: #f3ede1;
+  --color-obsidian: #0d1619;
+  --color-obsidian-raised: #152227;
+  --color-obsidian-subtle: #111c20;
+  --color-ink: #18252a;
+  --color-ink-muted: #53636a;
+  --color-accent: #0b6f80;
+  --color-accent-dark: #6fd0dc;
+  --color-coral: #d9532f;
+  --color-coral-dark: #ff8661;
+  /* The darkest neutrals lean toward deep water, so ink, hairlines and dark surfaces match the sea, not the sand. */
+  --color-stone-800: #27373d;
+  --color-stone-900: #18252a;
+  --color-stone-950: #0e1a1e;
+  --animate-mark: mark 480ms ease-in-out;
+
+  @keyframes mark {
+    0%,
+    100% {
+      translate: 0;
+    }
+    25% {
+      translate: -2px 0;
+    }
+    50% {
+      translate: 2px 0;
+    }
+    75% {
+      translate: -1px 0;
+    }
+  }
+}
+
+:root {
+  color-scheme: light;
+  /* Fine sand grain: one 140px noise tile, faint enough that flat surfaces (sticky table cells) don't show a seam. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .42 0 0 0 0 .22 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23g)' opacity='.07'/%3E%3C/svg%3E");
+  /* A heavier ripple for section marks. */
+  --ripple: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='6' viewBox='0 0 28 6'%3E%3Cpath d='M1.5 3Q4.6.9 7.75 3T14 3t6.25 0 6.25 0' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  /* One swell of a gentle wave, repeated: the tide line. */
+  --wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='6' viewBox='0 0 28 6'%3E%3Cpath d='M0 3Q3.5.9 7 3t7 0 7 0 7 0' fill='none' stroke='%23000' stroke-width='1.1'/%3E%3C/svg%3E");
+}
+
+:root.dark {
+  color-scheme: dark;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .7 0 0 0 0 .9 0 0 0 0 .95 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23g)' opacity='.04'/%3E%3C/svg%3E");
+}
+
+@layer base {
+  body {
+    background-image: var(--grain);
+    background-size: 140px 140px;
+  }
+}
+
+/* The tide line: a soft wave instead of a straight rule, under each report and above the shelf's sign-off. */
+@utility edge-bottom {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    bottom: -3px;
+    height: 6px;
+    background-color: color-mix(in oklab, var(--color-accent) 22%, transparent);
+    mask: var(--wave) repeat-x left center / 28px 6px;
+  }
+
+  @variant dark {
+    &::after {
+      background-color: color-mix(in oklab, var(--color-accent-dark) 20%, transparent);
+    }
+  }
+}
+
+@utility edge-top {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -3px;
+    height: 6px;
+    background-color: color-mix(in oklab, var(--color-accent) 28%, transparent);
+    mask: var(--wave) repeat-x left center / 28px 6px;
+  }
+
+  @variant dark {
+    &::before {
+      background-color: color-mix(in oklab, var(--color-accent-dark) 26%, transparent);
+    }
+  }
+}
+
+
+@layer components {
+  /* A little coral ripple where each section's rule starts; the rule itself picks up just after it. */
+  .prose :where(h2):not(.not-prose, .not-prose *) {
+    position: relative;
+    border-image: linear-gradient(to right, transparent 34px, color-mix(in oklab, var(--color-stone-950) 8%, transparent) 34px) 1;
+
+    @variant dark {
+      border-image: linear-gradient(to right, transparent 34px, color-mix(in oklab, var(--color-white) 8%, transparent) 34px) 1;
+    }
+  }
+
+  .prose :where(h2):not(.not-prose, .not-prose *)::before {
+    content: "";
+    position: absolute;
+    top: -3px;
+    left: 0;
+    width: 28px;
+    height: 6px;
+    background-color: var(--color-coral);
+    mask: var(--ripple) no-repeat left center / 28px 6px;
+
+    @variant dark {
+      background-color: var(--color-coral-dark);
+    }
+  }
+}

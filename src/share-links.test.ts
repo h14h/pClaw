@@ -137,7 +137,7 @@ test("a share link serves one page and what it needs, never the owner's code, sh
 		assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline'/);
 		const html = await page.text();
 		assert.match(html, /<h1>sox<\/h1>/);
-		assert.match(html, /<html data-grug-shared /);
+		assert.match(html, /<html data-shared /);
 		assert.match(html, new RegExp(`<link rel="canonical" href="https://grug.h14h.com/p/${token}/">`));
 		assert.match(html, new RegExp(`<meta property="og:url" content="https://grug.h14h.com/p/${token}/">`));
 		assert.match(html, new RegExp(`<meta property="og:image" content="https://grug.h14h.com/p/${token}/og.png">`));
@@ -312,7 +312,7 @@ test("owner pages offer each page's share link (minted on demand, fresh after ro
 });
 
 test("templates render the copy-link placeholders and the copy script (clipboard, legacy copy, field)", () => {
-	const read = (path: string) => readFileSync(new URL(`../sites/grug-pages/${path}`, import.meta.url), "utf8");
+	const read = (path: string) => readFileSync(new URL(`../sites/pages/${path}`, import.meta.url), "utf8");
 	const report = read("src/layouts/ReportLayout.astro");
 	const shelf = read("src/pages/index.astro");
 	const rows = read("src/components/PageIndex.svelte");
@@ -384,7 +384,7 @@ test("owner and share text is compressed after the share rewrite; images, fonts 
 		assert.equal(Number(share.headers["content-length"]), share.body.byteLength);
 		const shareText = brotliDecompressSync(share.body).toString("utf8");
 		assert.ok(share.body.byteLength < shareText.length / 3);
-		assert.match(shareText, /<html data-grug-shared /);
+		assert.match(shareText, /<html data-shared /);
 		assert.ok(!shareText.includes(CODE));
 		// Share CSS: gzip when that's all the client takes; immutable caching kept; same bytes twice (cached copy)
 		const css = await rawGet(server.port, `/p/${token}/_astro/BaseLayout.abc123.css`, "gzip");
@@ -407,7 +407,7 @@ test("owner and share text is compressed after the share rewrite; images, fonts 
 		// No Accept-Encoding: plain. Fonts, images and small text never get an encoding
 		const plain = await rawGet(server.port, `/p/${token}/`);
 		assert.equal(plain.headers["content-encoding"], undefined);
-		assert.match(plain.body.toString("utf8"), /<html data-grug-shared /);
+		assert.match(plain.body.toString("utf8"), /<html data-shared /);
 		for (const path of [`/p/${token}/_astro/geist.def456.woff2`, `/${CODE}/_astro/photo.h1_b.avif`, `/${CODE}/_astro/client.x2.js`, `/${CODE}/favicon.svg`]) {
 			const res = await rawGet(server.port, path, "br, gzip");
 			assert.equal(res.status, 200, path);

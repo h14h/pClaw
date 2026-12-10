@@ -124,7 +124,7 @@ test("the dashboard API shows the timeline, held replies, workers, and their tra
 		mkdirSync(nasDir, { recursive: true });
 		writeFileSync(join(nasDir, "index.mdx"), '---\ntitle: "NAS"\ndate: "2026-11-24"\nsummary: "Cases."\n---\n\nBuy the N4.\n');
 		const siteDir = join(dir, "pinchy-site");
-		await assert.rejects(publishPage(workers.cwd, "nas", { pagesUrl: "https://pinchy.example/pages", siteDir }), /isn't built\. Run `pinchy-page build nas`/);
+		await assert.rejects(publishPage(workers.cwd, "nas", { pagesUrl: "https://pinchy.example/pages", siteDir }), /isn't built\. Run `page build nas`/);
 		const dist = join(siteDir, "dist");
 		mkdirSync(join(dist, "nas"), { recursive: true });
 		mkdirSync(join(dist, "_astro"), { recursive: true });
