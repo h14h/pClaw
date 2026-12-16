@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync, unwatchFile, watch, watchFile } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unwatchFile, watch, watchFile } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename, extname, join, normalize } from "node:path";
+import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import type { Context } from "@earendil-works/chord/context";
@@ -40,8 +40,7 @@ import type {
 	WorkerDetail,
 	WorkerSummary,
 } from "./types.ts";
-import { parseMuseSession } from "../muse.ts";
-import { buildTimeline, liveStatus, pageReadsIn, parseWorkerSession, sumUsage } from "./views.ts";
+import { buildTimeline, liveStatus, pageReadsIn, sumUsage } from "./views.ts";
 
 const WEB_DIST = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const TYPES: Record<string, string> = {
@@ -165,24 +164,26 @@ export async function startDashboard(
 	// Page-read stats from the workers' session files, recomputed only for files that changed.
 	const readStats = new Map<string, { mtime: number; stats: ReturnType<typeof pageReadsIn> }>();
 	function pageReads(): Overview["pageReads"] {
-		if (!existsSync(workers.sessionDir)) return { total: 0, failing: [] };
+		const dirs = agent.sandboxes.allSessionDirs().filter((dir) => existsSync(dir));
 		let total = 0;
 		const byHost = new Map<string, PageReadFailure>();
-		for (const name of readdirSync(workers.sessionDir)) {
-			if (!name.endsWith(".jsonl")) continue;
-			const file = join(workers.sessionDir, name);
-			const mtime = statSync(file).mtimeMs;
-			let cached = readStats.get(file);
-			if (cached?.mtime !== mtime) {
-				cached = { mtime, stats: pageReadsIn(readFileSync(file, "utf8")) };
-				readStats.set(file, cached);
-			}
-			total += cached.stats.total;
-			for (const failure of cached.stats.failures) {
-				const entry = byHost.get(failure.host) ?? { host: failure.host, failures: 0, lastAt: 0, lastError: "" };
-				entry.failures++;
-				if (failure.at >= entry.lastAt) Object.assign(entry, { lastAt: failure.at, lastError: failure.error });
-				byHost.set(failure.host, entry);
+		for (const dir of dirs) {
+			for (const name of readdirSync(dir)) {
+				if (!name.endsWith(".jsonl")) continue;
+				const file = join(dir, name);
+				const mtime = statSync(file).mtimeMs;
+				let cached = readStats.get(file);
+				if (cached?.mtime !== mtime) {
+					cached = { mtime, stats: pageReadsIn(readFileSync(file, "utf8")) };
+					readStats.set(file, cached);
+				}
+				total += cached.stats.total;
+				for (const failure of cached.stats.failures) {
+					const entry = byHost.get(failure.host) ?? { host: failure.host, failures: 0, lastAt: 0, lastError: "" };
+					entry.failures++;
+					if (failure.at >= entry.lastAt) Object.assign(entry, { lastAt: failure.at, lastError: failure.error });
+					byHost.set(failure.host, entry);
+				}
 			}
 		}
 		return { total, failing: [...byHost.values()].sort((a, b) => b.failures - a.failures || b.lastAt - a.lastAt) };
@@ -247,15 +248,6 @@ export async function startDashboard(
 		};
 	}
 
-	function sessionFile(sessionId: string): string | undefined {
-		for (const dir of agent.sandboxes.allSessionDirs()) {
-			if (!existsSync(dir)) continue;
-			const name = readdirSync(dir).find((file) => file.endsWith(`_${sessionId}.jsonl`));
-			if (name !== undefined) return join(dir, name);
-		}
-		return undefined;
-	}
-
 	async function workerDetail(idText: string, name: string): Promise<WorkerDetail | undefined> {
 		const route = (await conversations()).find(([, id]) => String(id) === idText);
 		if (route === undefined) return undefined;
@@ -263,17 +255,17 @@ export async function startDashboard(
 		const worker = (await harness.snapshot(Workers, id, context))?.workers[name];
 		const summary = (await workerSummaries(id)).find((each) => each.name === name);
 		if (worker === undefined || summary === undefined) return undefined;
-		const file = sessionFile(worker.sessionId);
 		return {
 			...summary,
-			model: { ...jobOf(workers, worker), thinkingLevel: workers.thinkingLevel },
-			transcript: file === undefined ? [] : (basename(file).startsWith("muse_") ? parseMuseSession : parseWorkerSession)(readFileSync(file, "utf8")),
+			model: { ...jobOf(workers, worker), thinkingLevel: worker.depth === "quick" ? workers.quickThinkingLevel : workers.thinkingLevel },
+			transcript: agent.workerItems(worker.sessionId),
 		};
 	}
 
-	// pi appends to its session file as the worker goes; each write is a worker change.
-	if (existsSync(workers.sessionDir)) {
-		const watcher = watch(workers.sessionDir, async (_event, file) => {
+	// Include per-user SSH sessions, even before that user's first job.
+	for (const dir of agent.sandboxes.allSessionDirs()) {
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const watcher = watch(dir, async (_event, file) => {
 			const sessionId = file?.match(/_([0-9a-f-]+)\.jsonl$/)?.[1];
 			if (sessionId === undefined) return;
 			for (const [, id] of await conversations()) {

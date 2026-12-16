@@ -29,4 +29,10 @@ Pinchy runs local Neon workers using the dedicated Antigravity login described a
 
 Grug runs Neon through the paid Gemini API on the bot host. Each person's shell and file tools use their own VM. Search and page reads use the configured search services. The API balance covers Grug's worker calls as well as chat and decisions for both bots. Check billing in AI Studio. The service does not enforce a separate budget.
 
-New Neon jobs accept follow-ups after completion. The Muse-specific live steering and progress transcript are unavailable for these jobs.
+## Live worker controls
+
+Send a correction while a worker is busy to change its current task. To keep the first deliverable intact, explicitly ask for a follow-up after it finishes. Both paths keep the same worker session. A stop cancels the run and its pending updates.
+
+Pinchy interrupts the Antigravity CLI and resumes the same conversation with the correction. Grug cancels the in-flight model request and sends the correction with the saved history. Both let an active tool finish before redirecting. A correction cannot undo an action already taken.
+
+The dashboard and progress messages use the same live transcript. It includes briefs, corrections, public replies, tool calls and results. Model reasoning, signatures and image bytes stay out of the transcript. The per-user session directory also holds private state for resuming the job after a service restart.

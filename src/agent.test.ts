@@ -369,7 +369,9 @@ test("a worker cut off by a restart resumes its session instead of reporting fai
 		command,
 		`#!/bin/sh
 for last; do :; done
-echo "$last" | tr '\\n' ' ' >> "${log}"; echo >> "${log}"
+# Write each line in one go. The harness stops the subprocess as soon as the brief appears.
+line=$(printf '%s' "$last" | tr '\\n' ' ')
+printf '%s\\n' "$line" >> "${log}"
 case "$last" in *restarted*) echo "resumed and finished";; *) sleep 30; echo "first run finished";; esac
 `,
 	);

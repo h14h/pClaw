@@ -66,6 +66,8 @@ export type Job = {
 	handled?: string;
 	/** Where reading the T3 thread picks up. */
 	position?: number;
+	/** Calls already shown as running, whose results can arrive in place. */
+	pendingTools?: number[];
 	itemCount?: number;
 	/** The agent's last words so far: a mid-turn refresh can read them before the turn ends. */
 	lastMessage?: string;
@@ -375,6 +377,18 @@ export function progressPrompt(prompts?: PromptResolver): string {
 
 const SECRETS = /^.*(password|passwd|token|secret|api[_-]?key|authorization).*$/gim;
 
+/** Results update their tool in place, so the item count alone misses them. */
+export function workerActivitySince(items: WorkerItem[], position = 0, pendingTools: number[] = []) {
+	const fresh: WorkerItem[] = [];
+	const pending: number[] = [];
+	for (const [index, item] of items.entries()) {
+		const unfinished = item.kind === "tool" && item.result === undefined && !item.isError;
+		if (index >= position || (!unfinished && pendingTools.includes(index))) fresh.push(item);
+		if (unfinished && (index >= position || pendingTools.includes(index))) pending.push(index);
+	}
+	return { fresh, pending };
+}
+
 /** What a worker did, as plain lines for the model that writes updates. */
 export function describeActivity(items: WorkerItem[]): string {
 	return items
@@ -383,7 +397,8 @@ export function describeActivity(items: WorkerItem[]): string {
 			if (item.kind !== "tool") return [];
 			const command = (item.args as { command?: unknown } | undefined)?.command;
 			const result = (item.result ?? "").replace(SECRETS, "[hidden]").slice(0, 300);
-			return [`${item.isError === true ? "failed" : "ran"} ${typeof command === "string" ? command.replace(SECRETS, "[hidden]").slice(0, 200) : item.name}\nresult: ${result}`];
+			const action = item.isError ? "failed" : item.result === undefined ? "running" : "ran";
+			return [`${action} ${typeof command === "string" ? command.replace(SECRETS, "[hidden]").slice(0, 200) : item.name}\nresult: ${result}`];
 		})
 		.join("\n")
 		.slice(-3_000);
@@ -611,10 +626,11 @@ export function createJobs(options: JobsOptions) {
 		}
 		if (Date.now() - (job.cardRefreshedAt ?? job.startedAt) < Math.min(refreshMs, job.lastNoteAt === undefined ? FIRST_UPDATE_MS : refreshMs)) return;
 		const items = workerItems(job.threadId);
-		const fresh = items.slice(job.position ?? 0);
+		const { fresh, pending } = workerActivitySince(items, job.position, job.pendingTools);
 		const activity = describeActivity(fresh);
 		if (activity === "") return;
 		job.position = items.length;
+		job.pendingTools = pending;
 		await noteProgress(job, activity);
 	}
 

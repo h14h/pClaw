@@ -5,7 +5,7 @@ import type { Agent } from "./agent.ts";
 import type { Config } from "./config.ts";
 import type { WorkerItem } from "./dashboard/types.ts";
 import { type Decided, type Decisions, workerProgressGuidance, workerProgressQuestions, yes } from "./decisions.ts";
-import { describeActivity } from "./extensions/jobs.ts";
+import { describeActivity, workerActivitySince } from "./extensions/jobs.ts";
 import { type WorkerAside, type WorkerRecord, Workers } from "./extensions/workers.ts";
 import { type PromptResolver, readPrompt } from "./prompts.ts";
 
@@ -99,13 +99,20 @@ function formatToolAction(item: Extract<WorkerItem, { kind: "tool" }>): string {
 	return /\s/.test(clipped) ? `${item.name} "${clipped}"` : `${item.name} ${clipped}`;
 }
 
+/** Only trim earlier runs if the transcript includes a timestamped brief for this one. */
+function currentRun(items: WorkerItem[], startedAt: number | undefined) {
+	if (startedAt === undefined) return items;
+	const first = items.findIndex((item) => item.kind === "from-pclaw" && item.at >= startedAt);
+	return first > 0 ? items.slice(first) : items;
+}
+
 /**
  * Rich one-line progress summary for `list_workers`:
  * e.g. `4m 46s, 18 tool calls — latest: web_search "McPherson model", edit_file report.md`
  */
 export function formatWorkerProgress(items: WorkerItem[], startedAt: number | undefined, now = Date.now()): string {
 	const elapsed = startedAt === undefined ? undefined : formatElapsed(now - startedAt);
-	const tools = items.filter((item): item is Extract<WorkerItem, { kind: "tool" }> => item.kind === "tool");
+	const tools = currentRun(items, startedAt).filter((item): item is Extract<WorkerItem, { kind: "tool" }> => item.kind === "tool");
 	if (tools.length === 0) {
 		return elapsed === undefined ? "starting up" : `${elapsed}, starting up`;
 	}
@@ -285,6 +292,7 @@ type TrackedRun = {
 	lastCheckedAt: number;
 	lastNoteAt?: number;
 	position: number;
+	pendingTools: number[];
 	told: string[];
 	/** Number of progress updates posted for this worker run (drives cadence backoff on long runs). */
 	postedCount: number;
@@ -382,7 +390,7 @@ export function startWorkerProgressMonitor(
 				const workersDoc = await agent.harness.snapshot(Workers, conversationId, context);
 				for (const [name, worker] of Object.entries(workersDoc?.workers ?? {})) {
 					if (worker.status !== "working") continue;
-					const key = `${conversationId}:${name}:${worker.sessionId}`;
+					const key = `${conversationId}:${name}:${worker.sessionId}:${worker.run}`;
 					activeKeys.add(key);
 
 					let state = tracked.get(key);
@@ -391,6 +399,7 @@ export function startWorkerProgressMonitor(
 							startedAt: worker.startedAt ?? now,
 							lastCheckedAt: worker.startedAt ?? now,
 							position: 0,
+							pendingTools: [],
 							told: [],
 							postedCount: 0,
 							seen: 0,
@@ -403,15 +412,16 @@ export function startWorkerProgressMonitor(
 					const minWait = state.lastNoteAt === undefined ? firstUpdateMs : refreshMs;
 					if (now - state.lastCheckedAt < minWait) continue;
 
-					const items = agent.workerItems(worker.sessionId);
-					const fresh = items.slice(state.position);
+					const startedAt = worker.startedAt ?? state.startedAt;
+					const items = currentRun(agent.workerItems(worker.sessionId), startedAt);
+					const { fresh, pending } = workerActivitySince(items, state.position, state.pendingTools);
 					const freshActivity = describeActivity(fresh);
-					if (items.length > state.seen) {
-						state.seen = items.length;
+					const activityCount = items.length + items.filter((item) => item.kind === "tool" && item.result !== undefined).length;
+					if (activityCount > state.seen) {
+						state.seen = activityCount;
 						state.lastActivityAt = now;
 						state.stallNoted = false;
 					}
-					const startedAt = worker.startedAt ?? state.startedAt;
 					const sinceUpdateMs = now - (state.lastNoteAt ?? state.startedAt);
 					const quietDue = sinceUpdateMs >= quietConfirmMs;
 					const stalledMs = now - state.lastActivityAt;
@@ -440,6 +450,7 @@ export function startWorkerProgressMonitor(
 
 					const settle = () => {
 						state.position = items.length;
+						state.pendingTools = pending;
 						state.lastCheckedAt = now;
 					};
 					if (side === undefined && freshActivity === "" && !stalled && (!quietDue || items.length === 0)) {
