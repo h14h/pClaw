@@ -16,7 +16,7 @@ import { deliver, type Outbox } from "../delivery.ts";
 import type { Job } from "../extensions/jobs.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { Workers } from "../extensions/workers.ts";
-import { type Heard, memoLabel, type SpeechBackend, type SpeechFallback, speechFallbackFromConfig, transcribe } from "../speech.ts";
+import { type GeminiSpeech, type Heard, memoLabel, type SpeechBackend, type SpeechFallback, speechFallbackFromConfig, transcribe } from "../speech.ts";
 import {
 	coords,
 	currentLocationLine,
@@ -974,6 +974,7 @@ export type BuildInputOptions = {
 	botId?: number;
 	inboxDir?: string;
 	voiceDir?: string;
+	geminiSpeech?: GeminiSpeech;
 	speechUrl?: string;
 	speechFallback?: SpeechFallback;
 	breaker?: HostCircuitBreaker;
@@ -993,7 +994,7 @@ export type BuildInputOptions = {
 
 /**
  * Normalize one Telegram message (or a batched album of messages sharing `media_group_id`) into a `UserInput`
- * for Pi Durable, handling photos (`ImageContent` <= 10 MB, also saved to inbox), voice/audio transcription (`speechUrl`),
+ * for Pi Durable, handling photos (`ImageContent` <= 10 MB, also saved to inbox), voice/audio transcription,
  * documents (<= 20 MB saved to inbox), and reply/quote context.
  */
 export async function buildTelegramUserInput(
@@ -1067,12 +1068,12 @@ export async function buildTelegramUserInput(
 			}
 		}
 
-		// 2. Voice / audio -> transcribe via speechUrl (with optional cloud speechFallback + shared host breaker).
+		// 2. Transcribe voice and audio, preserving the original for later reference.
 		const audioMedia = message.voice ?? message.audio;
 		if (audioMedia !== undefined) {
 			const isVoice = message.voice !== undefined;
 			const id = `telegram:${message.message_id}`;
-			if (options.speechUrl === undefined && options.speechFallback === undefined) {
+			if (!options.geminiSpeech && options.speechUrl === undefined && options.speechFallback === undefined) {
 				notes.push(isVoice ? "[sent a voice memo, but pclaw has no speech server configured]" : "[sent an audio file, but pclaw has no speech server configured]");
 			} else if (audioMedia.file_size !== undefined && audioMedia.file_size > MAX_FILE_BYTES) {
 				notes.push("[sent an audio message larger than Telegram's 20 MB Bot API download limit]");
@@ -1099,6 +1100,8 @@ export async function buildTelegramUserInput(
 					let backend: SpeechBackend | undefined;
 					const heard: Heard = await transcribeFn(options.speechUrl, audio, {
 						filename: basename(file.file_path) || savedName,
+						mimeType: audioMedia.mime_type,
+						gemini: options.geminiSpeech,
 						...(audioMedia.duration === undefined ? {} : { durationSeconds: audioMedia.duration }),
 						...(options.speechFallback === undefined ? {} : { fallback: options.speechFallback }),
 						...(options.breaker === undefined ? {} : { breaker: options.breaker }),
@@ -1214,6 +1217,7 @@ export async function buildTelegramUserInput(
 }
 
 export type StartTelegramOptions = {
+	geminiSpeech?: GeminiSpeech;
 	apiBase?: string;
 	fetchFn?: typeof fetch;
 	mediaGroupDelayMs?: number;
@@ -1628,6 +1632,7 @@ export async function startTelegram(
 			botId: me.id,
 			...(inboxDir === undefined ? {} : { inboxDir }),
 			...(voiceDir === undefined ? {} : { voiceDir }),
+			geminiSpeech: options.geminiSpeech,
 			...(config.speechUrl === undefined ? {} : { speechUrl: config.speechUrl }),
 			...(speechFallback === undefined ? {} : { speechFallback }),
 			breaker: agent.breaker,

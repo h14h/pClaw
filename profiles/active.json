@@ -4,5 +4,6 @@
 	"workerModel": "gemini-4-neon",
 	"workerThinkingLevel": "high",
 	"workerQuickThinkingLevel": "medium",
-	"decisionModel": "gemini-decision-2"
+	"decisionModel": "gemini-decision-2",
+	"speechModel": "gemini-transcribe-1"
 }

@@ -32,7 +32,7 @@ import type { Job, JobState, JobSurface } from "../extensions/jobs.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { Workers } from "../extensions/workers.ts";
 import { sanitizeFilename } from "../sandbox.ts";
-import { type Heard, memoLabel, type SpeechBackend, speechFallbackFromConfig, transcribe } from "../speech.ts";
+import { type GeminiSpeech, type Heard, memoLabel, type SpeechBackend, speechFallbackFromConfig, transcribe } from "../speech.ts";
 import { stamp } from "../time.ts";
 import { isDelegateAck, ReplyThreads } from "./reply-threads.ts";
 
@@ -245,7 +245,7 @@ async function replyContext(message: Message, botId: string, timeZone: string): 
  * pclaw on Discord. Answers only its owner: in DMs, and in the server channels listed in `discordChannels` and their
  * threads. The first person to DM it becomes the owner when none is configured.
  */
-export async function startDiscord(agent: Agent, config: Config, context: Context): Promise<{ stop(): Promise<void> }> {
+export async function startDiscord(agent: Agent, config: Config, context: Context, geminiSpeech?: GeminiSpeech): Promise<{ stop(): Promise<void> }> {
 	if (config.discordToken === undefined) throw new Error("No Discord token. Run `pnpm setup`.");
 	let ownerId = config.discordOwnerId;
 	const allowedUsers = new Set<string>(agent.users.allowedExternalIds("discord"));
@@ -457,7 +457,7 @@ export async function startDiscord(agent: Agent, config: Config, context: Contex
 	/** The first audio attachment as text, or undefined. A failure leaves a note for the front model to pass on. */
 	async function hear(message: Message, voiceDir = paths.voice): Promise<Heard | undefined> {
 		const attachment = message.attachments.find((each) => each.contentType?.startsWith("audio/") === true);
-		if (attachment === undefined || (config.speechUrl === undefined && speechFallback === undefined)) return undefined;
+		if (attachment === undefined || (!geminiSpeech && config.speechUrl === undefined && speechFallback === undefined)) return undefined;
 		const id = `message:${message.id}`;
 		try {
 			if (message.channel.isSendable()) await message.channel.sendTyping();
@@ -469,6 +469,9 @@ export async function startDiscord(agent: Agent, config: Config, context: Contex
 			let backend: SpeechBackend | undefined;
 			const heard = await transcribe(config.speechUrl, audio, {
 				filename: attachment.name ?? `${message.id}.ogg`,
+				mimeType: attachment.contentType ?? undefined,
+				durationSeconds: attachment.duration ?? undefined,
+				gemini: geminiSpeech,
 				...(speechFallback === undefined ? {} : { fallback: speechFallback }),
 				breaker: agent.breaker,
 				onBackend: (info) => {

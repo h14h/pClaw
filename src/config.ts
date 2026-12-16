@@ -246,7 +246,9 @@ export type Config = {
 	decisionFallback?: boolean;
 	/** The model for that stand-in, on the front model's provider. Defaults to the front model. */
 	decisionFallbackModel?: string;
-	/** A speech-to-text server (deploy/speech-server.py). Unset: voice memos can't be heard unless `speechFallbackUrl` is set. */
+	/** Gemini transcription model shared by all bots, using the host’s Google API key. */
+	speechModel?: string;
+	/** Local speech server (deploy/speech-server.py), used after Gemini or first when Gemini is disabled. */
 	speechUrl?: string;
 	/** Cloud OpenAI-compatible `/v1/audio/transcriptions` fallback used when `speechUrl` is unreachable or unset. */
 	speechFallbackUrl?: string;
@@ -337,7 +339,7 @@ function readStored(): StoredConfig {
  * (tests use a temporary file).
  */
 export const modelChoiceFile = process.env.PCLAW_MODEL_CHOICE ?? fileURLToPath(new URL("../profiles/active.json", import.meta.url));
-export const MODEL_CHOICE_KEYS = ["profile", "workerProvider", "workerModel", "workerThinkingLevel", "workerQuickThinkingLevel", "decisionModel"] as const;
+export const MODEL_CHOICE_KEYS = ["profile", "workerProvider", "workerModel", "workerThinkingLevel", "workerQuickThinkingLevel", "decisionModel", "speechModel"] as const;
 export type ModelChoice = Partial<Pick<Config, (typeof MODEL_CHOICE_KEYS)[number]>>;
 
 export function readModelChoice(file = modelChoiceFile): ModelChoice {

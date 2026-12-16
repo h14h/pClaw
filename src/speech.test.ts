@@ -400,3 +400,99 @@ test("config env vars and Telegram voice path wire speechFallback, shared breake
 		{ id: "telegram:88", ok: true, backend: "fallback", seconds: 6, ms: 0, words: 4 },
 	);
 });
+
+const gemini = { model: "speech-test", apiKey: "test-only" };
+
+test("Telegram transcribes Ogg with Gemini alone, keeping duration and one copy of every segment", async () => {
+	const results: unknown[] = [];
+	const built = await buildTelegramUserInput([{
+		message_id: 89,
+		date: 1_700_000_000,
+		chat: { id: 101, type: "private" },
+		voice: { file_id: "v", duration: 65, mime_type: "audio/ogg; codecs=opus" },
+	}], {
+		api: {
+			async getFile() { return { file_id: "v", file_path: "file.oga" }; },
+			async downloadFile() { return new Uint8Array([0, 79, 103, 103, 83, 0]).subarray(1, 5); },
+			async sendChatAction() { return true; },
+		},
+		timeZone: "UTC",
+		voiceDir: join(dir, "tg-gemini"),
+		geminiSpeech: gemini,
+		transcribeFn: (url, audio, options) => transcribe(url, audio, {
+			...options,
+			fetchFn: async (input, init) => {
+				assert.equal(input, "https://generativelanguage.googleapis.com/v1beta/models/speech-test:generateContent");
+				assert.equal(new Headers(init?.headers).get("x-goog-api-key"), "test-only");
+				assert.equal(init?.redirect, "error");
+				assert.deepEqual(JSON.parse(String(init?.body)), {
+					contents: [{ role: "user", parts: [{ inlineData: { mimeType: "audio/ogg", data: "T2dnUw==" } }] }],
+					generationConfig: { audioTranscriptionConfig: { mode: "VERBATIM" } },
+				});
+				return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [
+					{ thought: true, text: "hidden" },
+					{ text: "Call", audioTranscription: { text: "Call" } },
+					{ text: " Alex." },
+				] } }] });
+			},
+		}),
+		onVoiceResult: (result) => results.push(result),
+	});
+	assert.ok(built.hasVoice);
+	assert.match(String(built.content), /voice memo, 1m 5s/);
+	assert.match(String(built.content), /Call Alex\./);
+	assert.doesNotMatch(String(built.content), /hidden|local speech|Call Call|test-only/);
+	assert.deepEqual(results.map((result) => ({ ...result as object, ms: 0 })), [
+		{ id: "telegram:89", ok: true, backend: "gemini", seconds: 65, words: 2, ms: 0 },
+	]);
+});
+
+test("Gemini silence is a valid result and bypasses local transcription", async () => {
+	let calls = 0;
+	const heard = await transcribe("https://local.test", new Uint8Array([1]), {
+		gemini,
+		fetchFn: async () => {
+			calls++;
+			return Response.json({ candidates: [{ finishReason: "STOP" }] });
+		},
+	});
+	assert.equal(calls, 1);
+	assert.equal(heard.backend, "gemini");
+	assert.equal(heard.text, "");
+});
+
+test("Gemini failures and partial transcripts retry the original audio locally without Google credentials", async () => {
+	for (const fail of [
+		() => new Response("quota", { status: 429 }),
+		() => { throw new DOMException("timed out", "TimeoutError"); },
+		() => Response.json({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "partial" }] } }] }),
+		() => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{}] } }] }),
+	]) {
+		const audio = new Uint8Array([4, 5]);
+		const backends: string[] = [];
+		let attempts = 0;
+		const heard = await transcribe("https://local.test", audio, {
+			gemini,
+			onBackend: ({ backend }) => backends.push(backend),
+			fetchFn: async (url, init) => {
+				attempts++;
+				if (String(url).startsWith("https://generativelanguage.googleapis.com/")) return fail();
+				assert.equal(url, "https://local.test/v1/transcribe");
+				assert.equal(init?.body, audio);
+				assert.equal(new Headers(init?.headers).has("x-goog-api-key"), false);
+				return Response.json({ text: "complete", seconds: 7, ms: 9 });
+			},
+		});
+		assert.equal(attempts, 2);
+		assert.deepEqual(backends, ["local"]);
+		assert.equal(heard.text, "complete");
+		assert.equal(heard.backend, "local");
+	}
+});
+
+test("Gemini-only errors do not expose provider response bodies", async () => {
+	await assert.rejects(transcribe(undefined, new Uint8Array([1]), {
+		gemini,
+		fetchFn: async () => new Response("sensitive response", { status: 503 }),
+	}), { message: "Gemini transcription failed (HTTP 503)" });
+});

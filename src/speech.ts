@@ -2,9 +2,10 @@ import { extname } from "node:path";
 import { type HostCircuitBreaker, hostOf } from "./circuit-breaker.ts";
 import type { Config } from "./config.ts";
 
-/** Speech to text: primary local server (`POST /v1/transcribe`, deploy/speech-server.py) with optional cloud fallback. */
+/** Gemini first when enabled, then the existing local server and optional OpenAI-compatible fallback. */
 
-export type SpeechBackend = "primary" | "fallback";
+export type SpeechBackend = "gemini" | "local" | "primary" | "fallback";
+export type GeminiSpeech = { model: string; apiKey: string };
 
 export type Heard = { text: string; seconds: number; ms: number; backend?: SpeechBackend };
 
@@ -16,6 +17,8 @@ export type SpeechFallback = {
 
 export type TranscribeOptions = {
 	filename?: string;
+	mimeType?: string;
+	gemini?: GeminiSpeech;
 	/** Optional known clip duration in seconds (used when cloud STT response omits duration). */
 	durationSeconds?: number;
 	primaryTimeoutMs?: number;
@@ -72,9 +75,66 @@ function mimeForAudioFilename(filename: string): string {
 			return "audio/webm";
 		case ".flac":
 			return "audio/flac";
+		case ".aac":
+			return "audio/aac";
+		case ".opus":
+			return "audio/opus";
+		case ".aif":
+		case ".aiff":
+			return "audio/aiff";
 		default:
 			return "application/octet-stream";
 	}
+}
+
+class GeminiSpeechError extends Error {}
+
+async function transcribeGemini(
+	gemini: GeminiSpeech,
+	audio: Uint8Array<ArrayBuffer>,
+	options: TranscribeOptions,
+): Promise<Heard> {
+	const started = performance.now();
+	// Bound memory for inline base64 + JSON. Larger attachments can still go to the local decoder.
+	if (audio.byteLength > 64 * 1024 * 1024) throw new GeminiSpeechError("attachment too large for inline audio");
+	const declared = options.mimeType?.split(";")[0]?.trim().toLowerCase();
+	const mime = declared?.startsWith("audio/") ? declared : mimeForAudioFilename(normalizeAudioFilename(options.filename));
+	const mimeType = mime === "audio/mp4" ? "audio/m4a" : mime;
+	const data = Buffer.from(audio.buffer, audio.byteOffset, audio.byteLength).toString("base64");
+	const response = await (options.fetchFn ?? fetch)(
+		`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gemini.model)}:generateContent`,
+		{
+			method: "POST",
+			headers: { "x-goog-api-key": gemini.apiKey, "content-type": "application/json" },
+			redirect: "error",
+			body: JSON.stringify({
+				contents: [{ role: "user", parts: [{ inlineData: { mimeType, data } }] }],
+				generationConfig: { audioTranscriptionConfig: { mode: "VERBATIM" } },
+			}),
+			signal: AbortSignal.timeout((options.durationSeconds ?? 0) > 120 ? 120_000 : 30_000),
+		},
+	);
+	if (!response.ok) throw new GeminiSpeechError(`HTTP ${response.status}`);
+	type Part = { thought?: boolean; text?: unknown; audioTranscription?: { text?: unknown } };
+	const payload = (await response.json()) as { candidates?: { finishReason?: string; content?: { parts?: Part[] } }[] };
+	const candidate = payload.candidates?.[0];
+	if (candidate?.finishReason !== "STOP") throw new GeminiSpeechError("incomplete transcript");
+	// Silence returns STOP without content. Spoken parts may carry the same text in both fields.
+	const parts = candidate.content === undefined ? [] : candidate.content.parts;
+	if (!Array.isArray(parts)) throw new GeminiSpeechError("invalid transcript");
+	const segments: string[] = [];
+	for (const part of parts) {
+		if (part.thought) continue;
+		const text = part.audioTranscription?.text ?? part.text;
+		if (typeof text !== "string") throw new GeminiSpeechError("invalid transcript segment");
+		segments.push(text.trim());
+	}
+	return {
+		text: segments.join(" ").trim(),
+		seconds: options.durationSeconds ?? 0,
+		ms: Math.round(performance.now() - started),
+		backend: "gemini",
+	};
 }
 
 async function transcribeFallback(
@@ -145,6 +205,19 @@ export async function transcribe(
 		options.primaryTimeoutMs ?? (fallback !== undefined ? PRIMARY_TIMEOUT_WITH_FALLBACK_MS : PRIMARY_TIMEOUT_NO_FALLBACK_MS);
 	const fallbackTimeoutMs = options.fallbackTimeoutMs ?? FALLBACK_TIMEOUT_MS;
 
+	if (options.gemini) {
+		try {
+			const heard = await transcribeGemini(options.gemini, audio, options);
+			options.onBackend?.({ backend: "gemini" });
+			return heard;
+		} catch (error) {
+			// Never forward provider response bodies or request details to logs or the conversation.
+			const reason = error instanceof GeminiSpeechError ? error.message : "request failed";
+			if (!primaryUrl && !fallback) throw new Error(`Gemini transcription failed (${reason})`);
+			console.warn(`[pclaw] Gemini transcription failed (${reason}), trying the next speech server`);
+		}
+	}
+
 	const runFallback = async (fallbackReason: string): Promise<Heard> => {
 		const heard = await transcribeFallback(fallback!, audio, {
 			filename,
@@ -178,8 +251,9 @@ export async function transcribe(
 		if (breaker?.recordSuccess(primaryUrl)) {
 			console.log(`[pclaw] primary host ${hostOf(primaryUrl)} recovered`);
 		}
-		options.onBackend?.({ backend: "primary" });
-		return { ...heard, backend: "primary" };
+		const backend = options.gemini ? "local" : "primary";
+		options.onBackend?.({ backend });
+		return { ...heard, backend };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		if (breaker?.recordFailure(primaryUrl, reason)) {
@@ -199,5 +273,5 @@ export async function transcribe(
 export function memoLabel(seconds: number): string {
 	const whole = Math.round(seconds);
 	const length = whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m ${whole % 60}s`;
-	return `[voice memo, ${length}, transcribed by a local speech model, so some words may be wrong]`;
+	return `[voice memo, ${whole > 0 ? length + ", " : ""}transcribed automatically, so some words may be wrong]`;
 }

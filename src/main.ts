@@ -195,8 +195,11 @@ async function start(): Promise<void> {
 	console.log(
 		`[pclaw] search index ready (${backfill.conversations} conversations, +${backfill.indexed} new; total ${idxStats.totalDocs}: ${idxStats.episodes} episodes, ${idxStats.messages} messages, ${idxStats.workerReports} reports)`,
 	);
-	const discord = config.discordToken === undefined ? undefined : await startDiscord(agent, config, context);
-	const telegram = config.telegramToken === undefined ? undefined : await startTelegram(agent, config, context);
+	const speechKey = config.speechModel ? (await models.getAuth("google"))?.auth.apiKey : undefined;
+	const geminiSpeech = config.speechModel && speechKey ? { model: config.speechModel, apiKey: speechKey } : undefined;
+	if (config.speechModel && !geminiSpeech) console.warn("[pclaw] No Google key for speech, skipping Gemini transcription");
+	const discord = config.discordToken === undefined ? undefined : await startDiscord(agent, config, context, geminiSpeech);
+	const telegram = config.telegramToken === undefined ? undefined : await startTelegram(agent, config, context, { geminiSpeech });
 	const dashboard = await startDashboard({ agent, config, models, notes, workers, port: config.dashboardPort }, context);
 	const pagesDir = resolvePagesDir(config);
 	const pagesServer =
@@ -241,10 +244,11 @@ async function start(): Promise<void> {
 		},
 		context,
 	);
-	const speechSummary =
-		config.speechUrl === undefined && config.speechFallbackUrl === undefined
-			? "off"
-			: `${config.speechUrl ?? "off"}${config.speechFallbackUrl === undefined ? "" : ` (fallback ${config.speechFallbackModel ?? DEFAULT_SPEECH_FALLBACK_MODEL})`}`;
+	const speechSummary = [
+		geminiSpeech?.model,
+		config.speechUrl,
+		config.speechFallbackUrl ? (config.speechFallbackModel ?? DEFAULT_SPEECH_FALLBACK_MODEL) : undefined,
+	].filter(Boolean).join(" → ") || "off";
 	console.log(
 		`[pclaw] jobs ${agent.t3Enabled ? "on" : "off"}, users ${agent.users.enabled ? agent.users.all().length : "single-owner"}, session-reset ${sessionResetEnabled ? "on" : "off"}, decision model ${config.decisionModel ?? config.decisionUrl ?? "off"}${config.decisionFallback === false ? "" : `, fallback ${config.decisionFallbackModel ?? config.model}`}, speech ${speechSummary}`,
 	);
