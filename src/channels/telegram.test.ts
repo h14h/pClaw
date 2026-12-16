@@ -1161,3 +1161,86 @@ test("splitTelegramHtml keeps every word of one long plain-text run", () => {
 		assert.equal(chunks.join(" ").split(/\s+/).filter(Boolean).length, text.split(/\s+/).filter(Boolean).length);
 	}
 });
+
+test("Grug quick_search sets a fallback badge and Telegram retries only the current reaction", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "pclaw-tg-quick-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const faux = fauxProvider();
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const config: Config = {
+		...defaults, provider: "faux", model: "faux-1", thinkingLevel: "off", allowT3: false,
+		telegramToken: "fake-token", users: { owner: { name: "Test", telegram: "501" } },
+	};
+	const agent = await openAgent(await openNodeSqliteStorage(join(dir, "bot.sqlite")), {
+		config, models, notes: new Notes(join(dir, "notes.md")), homeDir: dir,
+	}, BACKGROUND_CONTEXT);
+	const conversation = await agent.conversationFor("telegram:dm:501", BACKGROUND_CONTEXT);
+	const updates: { id: number; emoji?: string }[] = [];
+	const firstAttempt = Promise.withResolvers<void>();
+	const sent: string[] = [];
+	const tg = await startTelegram(agent, config, BACKGROUND_CONTEXT, {
+		fetchFn: async (input, init) => {
+			const method = String(input).split("/").pop();
+			const body = JSON.parse(String(init?.body ?? "{}"));
+			if (method === "getMe") return Response.json({ ok: true, result: { id: 999, username: "test_bot" } });
+			if (method === "getUpdates") return new Promise<Response>((_, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+			});
+			if (method === "setMessageReaction") {
+				assert.equal(body.chat_id, "501");
+				updates.push({ id: body.message_id, emoji: body.reaction[0]?.emoji });
+				if (body.message_id === 103 && body.reaction[0]?.emoji === "⚡") {
+					firstAttempt.resolve();
+					return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+				}
+				if (body.message_id === 102 && updates.filter((u) => u.id === 102).length === 1) {
+					throw new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } });
+				}
+			}
+			if (method === "sendMessage") {
+				sent.push(body.text);
+				return Response.json({ ok: true, result: { message_id: 200 + sent.length, date: 1_700_000_010, chat: { id: 501, type: "private" } } });
+			}
+			return Response.json({ ok: true, result: true });
+		},
+	});
+	const env = { PCLAW_SEARCH: process.env.PCLAW_SEARCH, PARALLEL_API_KEY: process.env.PARALLEL_API_KEY };
+	process.env.PCLAW_SEARCH = "parallel";
+	process.env.PARALLEL_API_KEY = "test";
+	t.mock.method(globalThis, "fetch", async () => Response.json({ results: [{ url: "https://example.org", title: "Cafe", excerpts: ["open till 2am"] }] }));
+	const search = () => fauxAssistantMessage(fauxToolCall("quick_search", { query: "cafe hours" }), { stopReason: "toolUse" });
+	const react = () => fauxAssistantMessage(fauxToolCall("react", { emoji: "🔥" }), { stopReason: "toolUse" });
+	const answer = () => fauxAssistantMessage("Open until 2am.");
+	const submit = async (id: number) => {
+		await (await conversation.submit({ type: "input", content: "Cafe hours?", requestId: "telegram:" + id }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+		const deadline = Date.now() + 3000;
+		while ((!updates.some((u) => u.id === id) || sent.length < id - 99) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+		assert.equal(sent.length, id - 99);
+	};
+	try {
+		faux.setResponses([search(), answer(), react(), search(), answer(), react(), answer()]);
+		await submit(100);
+		assert.deepEqual(updates, [{ id: 100, emoji: "⚡" }]);
+		await submit(101);
+		assert.deepEqual(updates.filter((u) => u.id === 101), [{ id: 101, emoji: "🔥" }]);
+		await submit(102);
+		const deadline = Date.now() + 2000;
+		while (updates.length < 4 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+		assert.deepEqual(updates.filter((u) => u.id === 102), [{ id: 102, emoji: "🔥" }, { id: 102, emoji: "🔥" }]);
+		// Change the reaction before the temporary failure retries. The old badge must stay gone.
+		faux.setResponses([search(), async () => { await firstAttempt.promise; return react(); }, answer()]);
+		await submit(103);
+		const until = Date.now() + 2000;
+		while (updates.length < 6 && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+		assert.deepEqual(updates.filter((u) => u.id === 103), [{ id: 103, emoji: "⚡" }, { id: 103, emoji: "🔥" }]);
+	} finally {
+		for (const [key, value] of Object.entries(env)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		await tg.stop();
+		await agent.harness.close(BACKGROUND_CONTEXT);
+		agent.searchIndex.close();
+	}
+});

@@ -463,7 +463,7 @@ export async function openAgent(
 		}),
 	);
 	install(reactionsExtension(current));
-	install(quickSearchExtension());
+	install(quickSearchExtension(current));
 
 	let jobs: Jobs;
 	if (t3Enabled) {

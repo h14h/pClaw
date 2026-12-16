@@ -1504,35 +1504,56 @@ export async function startTelegram(
 		await conversation.commit((tx) => tx.doc(Reactions, conversation.id), context);
 		const watch = await agent.harness.watchDoc(Reactions, conversation.id, context);
 		if (watch === undefined) return () => undefined;
-		let applied: Record<string, string> | undefined;
+		const stop = new AbortController();
+		const confirmed = new Map<string, string>();
+		let desired: Record<string, string> | undefined;
 		let queue = Promise.resolve();
 		const apply = async (ref: string, emoji: string) => {
 			if (!ref.startsWith("telegram:")) return;
 			const messageId = Number(ref.slice("telegram:".length));
 			if (!Number.isInteger(messageId) || messageId <= 0) return;
-			await api.setMessageReaction(parsed.chatId, messageId, emoji === "" ? undefined : emoji);
+			for (let attempt = 0; attempt < 3; attempt++) {
+				// A newer reaction or clear supersedes a pending retry, including startup replays.
+				if (stop.signal.aborted || desired?.[ref] !== emoji || confirmed.get(ref) === emoji) return;
+				try {
+					const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5_000)]);
+					const ok = await api.setMessageReaction(parsed.chatId, messageId, emoji || undefined, signal);
+					if (!ok) throw new Error("Telegram did not confirm the reaction");
+					confirmed.set(ref, emoji);
+					return;
+				} catch (error) {
+					// A lost response leaves the server's state unknown, even if the old emoji was confirmed.
+					confirmed.delete(ref);
+					if (stop.signal.aborted) return;
+					const status = error instanceof TelegramApiError ? error.status : undefined;
+					const transient = status === undefined || status === 408 || status === 429 || status >= 500;
+					if (!transient || attempt === 2) {
+						console.error(`[pclaw] telegram reaction ${ref} failed after ${attempt + 1} attempt(s) (${status ?? "network error"})`);
+						return;
+					}
+					const delay = error instanceof TelegramApiError && error.retryAfter !== undefined
+						? error.retryAfter * 1000 : 250 * 2 ** attempt;
+					await sleep(delay, stop.signal);
+				}
+			}
 		};
 		const sync = (value: (typeof watch)["value"]) => {
-			const asks: Record<string, string> = { ...(value.asks ?? {}) };
-			if (applied === undefined) {
-				const recent = Object.entries(asks).slice(-RESYNC_ON_ATTACH);
-				applied = Object.fromEntries(Object.entries(asks).slice(0, -RESYNC_ON_ATTACH));
-				for (const [ref, emoji] of recent) applied[ref] = `${emoji}\u0000stale`;
-			}
-			const before = applied;
-			applied = asks;
-			for (const [ref, emoji] of Object.entries(asks)) {
-				if (before[ref] === emoji) continue;
-				queue = queue
-					.then(() => apply(ref, emoji))
-					.catch((error: unknown) => console.error(`[pclaw] telegram reaction ${ref}`, error));
+			const before = desired;
+			desired = { ...value.asks };
+			const entries = Object.entries(desired);
+			for (const [ref, emoji] of before ? entries : entries.slice(-RESYNC_ON_ATTACH)) {
+				if (before?.[ref] === emoji) continue;
+				queue = queue.then(() => apply(ref, emoji));
 			}
 		};
 		sync(watch.value);
 		watch.start(async (call) => {
 			if (call.kind === "value") sync(call.value);
 		});
-		return () => void watch.stop();
+		return () => {
+			stop.abort();
+			void watch.stop();
+		};
 	}
 
 	async function attach(addr: string, conversation: Conversation) {
