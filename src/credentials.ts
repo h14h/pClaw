@@ -15,8 +15,10 @@ const STALE_MS = 30_000;
  */
 export class FileCredentialStore implements CredentialStore {
 	private readonly file: string;
+	private readonly googleKey?: string;
 
-	constructor(file: string) {
+	constructor(file: string, googleKey?: string) {
+		this.googleKey = googleKey;
 		this.file = file;
 	}
 
@@ -49,6 +51,7 @@ export class FileCredentialStore implements CredentialStore {
 	}
 
 	async read(providerId: string): Promise<Credential | undefined> {
+		if (providerId === "google" && this.googleKey) return { type: "api_key", key: this.googleKey };
 		return this.load()[providerId];
 	}
 

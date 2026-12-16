@@ -5,7 +5,7 @@ import { type HostCircuitBreaker, hostOf } from "./circuit-breaker.ts";
 import { type PromptResolver, readPrompt } from "./prompts.ts";
 
 /**
- * A decision model (Liquid's d1 family) as a source of hints. Given a state and named questions it returns
+ * A decision model (Liquid d1 or Gemini Decisions) as a source of hints. Given a state and named questions it returns
  * probabilities in one forward pass, with no generated text. Its answers pick sections of src/prompts/guidance.md, and
  * those reach the front model inside `<guidance>`, which it's free to ignore. Nothing here decides what pclaw does:
  * with no decision model configured, or when it's unreachable, there's simply no hint.
@@ -26,7 +26,7 @@ export type Answer = { noul?: number; probability?: number; choice?: string; con
 export type Answers = Record<string, Answer>;
 export type Site = "job-turn" | "message" | "project" | "follow-up" | "progress" | "in-worker";
 export type Arm = "guided" | "control";
-export type Backend = "d1" | "fallback";
+export type Backend = "d1" | "gemini" | "fallback";
 export type Decided = { id: string; site: Site; arm: Arm; answers: Answers; backend?: Backend };
 
 /** A cloud model that answers when d1 can't: the front model, asked for a few numbers with no tools. */
@@ -58,6 +58,7 @@ const FALLBACK_TIMEOUT_MS = 4_000;
 
 export function decisionClient(options: {
 	url?: string;
+	gemini?: { model: string; apiKey: string };
 	logFile: string;
 	holdout?: number;
 	timeoutMs?: number;
@@ -66,7 +67,7 @@ export function decisionClient(options: {
 	prompts?: PromptResolver;
 	breaker?: HostCircuitBreaker;
 }): Decisions {
-	const { url, logFile, holdout = 0.2, timeoutMs = D1_TIMEOUT_MS, fetchFn = fetch, fallback, prompts, breaker } = options;
+	const { url, gemini, logFile, holdout = 0.2, timeoutMs = D1_TIMEOUT_MS, fetchFn = fetch, fallback, prompts, breaker } = options;
 	const record: Decisions["record"] = (event) => {
 		try {
 			appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`, { mode: 0o600 });
@@ -83,6 +84,27 @@ export function decisionClient(options: {
 		if (url !== undefined && breaker?.recordSuccess(url)) {
 			console.log(`[pclaw] primary host ${hostOf(url)} recovered`);
 		}
+	};
+	const askGemini = async (target: NonNullable<typeof gemini>, input: string, questions: Questions, limit: number): Promise<Answers> => {
+		const response = await fetchFn("https://generativelanguage.googleapis.com/v1beta/decisions", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "x-goog-api-key": target.apiKey },
+			body: JSON.stringify({ model: target.model, input, questions }),
+			signal: AbortSignal.timeout(limit),
+			redirect: "error",
+		});
+		// The service can echo request details in errors. Keep them out of the log.
+		if (!response.ok) throw new Error(`Gemini Decisions returned ${response.status}`);
+		const { answers } = (await response.json()) as { answers?: Answers };
+		if (!answers) throw new Error("Gemini Decisions returned no answers");
+		for (const [name, question] of Object.entries(questions)) {
+			const answer = answers[name];
+			const valid = question.type === "noul"
+				? typeof answer?.noul === "number" && answer.noul >= 0 && answer.noul <= 1
+				: typeof answer?.choice === "string" && Object.hasOwn(question.criteria, answer.choice);
+			if (!valid) throw new Error(`Invalid Gemini answer for ${name}`);
+		}
+		return answers;
 	};
 	const askD1 = async (stateText: string, questions: Questions, limit: number): Promise<Answers> => {
 		let response: Response;
@@ -107,10 +129,10 @@ export function decisionClient(options: {
 		return answers;
 	};
 	return {
-		configured: url !== undefined || fallback !== undefined,
+		configured: url !== undefined || gemini !== undefined || fallback !== undefined,
 		record,
 		ask: async ({ id, site, state, questions, job, timeoutMs: limit = timeoutMs }) => {
-			if (url === undefined && fallback === undefined) return undefined;
+			if (url === undefined && gemini === undefined && fallback === undefined) return undefined;
 			const arm = armOf(id, holdout);
 			const stateText = typeof state === "string" ? state : JSON.stringify(state);
 			const base = { type: "decision", id, site, arm, templates: templatesVersion(prompts), ...(job === undefined ? {} : { job }), state: stateText.slice(0, STATE_LOG_LIMIT) };
@@ -118,6 +140,7 @@ export function decisionClient(options: {
 			const skippedPrimary = url !== undefined && fallback !== undefined && breaker?.isOpen(url) === true;
 			const attempts: [Backend, () => Promise<Answers>][] = [
 				...(url === undefined || skippedPrimary ? [] : [["d1", () => askD1(stateText, questions, limit)] as [Backend, () => Promise<Answers>]]),
+				...(gemini === undefined ? [] : [["gemini", () => askGemini(gemini, stateText, questions, limit)] as [Backend, () => Promise<Answers>]]),
 				...(fallback === undefined ? [] : [["fallback", () => askFallback(fallback, stateText, questions)] as [Backend, () => Promise<Answers>]]),
 			];
 			for (const [backend, attempt] of attempts) {
@@ -131,7 +154,7 @@ export function decisionClient(options: {
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					record({ ...base, backend, ...(skippedPrimary ? { skippedPrimary: true } : {}), ok: false, ms: Math.round(performance.now() - started), error: message });
-					console.error(`[pclaw] decide ${site} ${backend} failed${backend === "d1" && fallback !== undefined ? ", trying the fallback" : ", going without a hint"}: ${message}`);
+					console.error(`[pclaw] decide ${site} ${backend} failed${backend !== "fallback" && fallback !== undefined ? ", trying the fallback" : ", going without a hint"}: ${message}`);
 				}
 			}
 			return undefined;

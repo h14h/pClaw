@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -31,7 +32,8 @@ import { startWorkerProgressMonitor } from "./worker-progress.ts";
 const context = BACKGROUND_CONTEXT;
 
 async function createPclawModels() {
-	const models = createModels({ credentials: new FileCredentialStore(loadConfig().authFile) });
+	const key = existsSync(paths.geminiKey) ? readFileSync(paths.geminiKey, "utf8").trim() : undefined;
+	const models = createModels({ credentials: new FileCredentialStore(loadConfig().authFile, key) });
 	models.setProvider(metaProvider());
 	models.setProvider(xaiProvider());
 	await registerProfiles(models, listProfiles().map((name) => loadProfile(name)));
@@ -62,6 +64,10 @@ const terminalLogin: AuthInteraction = {
 
 async function login(): Promise<void> {
 	const config = loadConfig();
+	if (config.provider === "google") {
+		console.log(`Set the pClaw API key in ${paths.geminiKey} (mode 0600), then restart the service.`);
+		return;
+	}
 	console.log(`Signing in to ${config.provider} (a Muse Code subscription works for meta).`);
 	console.log(`The sign-in is saved to ${config.authFile}, shared with pi.`);
 	await (await createPclawModels()).login(config.provider, "oauth", terminalLogin);
@@ -81,10 +87,15 @@ async function setup(): Promise<void> {
 	ensureHome();
 	const config = loadConfig();
 	const models = await createPclawModels();
-	if (!(await signedIn(models, config.provider))) await login();
+	if (!(await signedIn(models, config.provider))) {
+		await login();
+		if (config.provider === "google") return;
+	}
 	else console.log(`Already signed in to ${config.provider}.`);
 
-	if (config.workerProvider === MUSE) {
+	if (config.workerProvider === "antigravity") {
+		console.log(`Workers use ${config.workerModel} via the dedicated Antigravity login locally and the Google API for SSH sandboxes.`);
+	} else if (config.workerProvider === MUSE) {
 		const muse = spawnSync(config.museCommand, ["usage"], { encoding: "utf8" });
 		if (muse.error !== undefined) {
 			console.log(`\nWorkers run Muse Code, and \`${config.museCommand}\` didn't start. Install Muse Code and run \`muse login\`.\n`);
@@ -175,6 +186,10 @@ async function start(): Promise<void> {
 	}
 	const breaker = new HostCircuitBreaker();
 	const agent = await openAgent(await openNodeSqliteStorage(paths.db), { config, models, notes, workers, breaker }, context);
+	// Include existing conversations with scheduled work before the next incoming message.
+	for (const address of Object.keys(await agent.addresses(context))) await agent.conversationFor(address, context);
+	const remoteGoogle = workers.provider === "antigravity" && agent.users.all().some((user) => user.sandbox?.type === "ssh");
+	console.log(`[pclaw] worker ${workers.provider}/${workers.model}${remoteGoogle ? " (Google API for SSH workers)" : ""}`);
 	const backfill = await agent.searchIndex.backfillAll(agent.harness, context, agent.users);
 	const idxStats = agent.searchIndex.stats();
 	console.log(
@@ -231,7 +246,7 @@ async function start(): Promise<void> {
 			? "off"
 			: `${config.speechUrl ?? "off"}${config.speechFallbackUrl === undefined ? "" : ` (fallback ${config.speechFallbackModel ?? DEFAULT_SPEECH_FALLBACK_MODEL})`}`;
 	console.log(
-		`[pclaw] jobs ${agent.t3Enabled ? "on" : "off"}, users ${agent.users.enabled ? agent.users.all().length : "single-owner"}, session-reset ${sessionResetEnabled ? "on" : "off"}, decision model ${config.decisionUrl ?? "off"}${config.decisionFallback === false ? "" : `, fallback ${config.decisionFallbackModel ?? config.model}`}, speech ${speechSummary}`,
+		`[pclaw] jobs ${agent.t3Enabled ? "on" : "off"}, users ${agent.users.enabled ? agent.users.all().length : "single-owner"}, session-reset ${sessionResetEnabled ? "on" : "off"}, decision model ${config.decisionModel ?? config.decisionUrl ?? "off"}${config.decisionFallback === false ? "" : `, fallback ${config.decisionFallbackModel ?? config.model}`}, speech ${speechSummary}`,
 	);
 
 	let stopping = false;

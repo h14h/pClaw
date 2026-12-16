@@ -1,0 +1,8 @@
+{
+	"mcpServers": {
+		"pclaw": {
+			"command": "/opt/pclaw/node",
+			"args": ["/opt/pclaw/src/agy-reader.ts"]
+		}
+	}
+}

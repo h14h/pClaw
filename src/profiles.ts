@@ -21,6 +21,10 @@ export type Profile = {
 	thinkingLevel: ModelThinkingLevel;
 	/** For a model pi's catalog doesn't list yet: a model on the same provider to copy its settings from. */
 	catalogBase?: string;
+	/** Per-million token rates when the copied model has different pricing. */
+	cost?: Model<Api>["cost"];
+	/** Worker model on the same API when a shared host cannot use a personal CLI login. */
+	worker?: { model: string; cost: Model<Api>["cost"] };
 	/** Tools the model isn't offered until it finds them with tool_search. A trailing * matches a prefix. */
 	deferredTools: string[];
 	/** Replacement descriptions, by tool name. */
@@ -92,7 +96,10 @@ export async function registerProfiles(models: MutableModels, profiles: Profile[
 			.filter((profile) => profile.provider === id && profile.catalogBase !== undefined)
 			.flatMap((profile): Model<Api>[] => {
 				const base = provider.getModels().find((model) => model.id === profile.catalogBase);
-				return base === undefined ? [] : [{ ...base, id: profile.model, name: profile.model }];
+				if (!base) return [];
+				return (profile.worker ? [profile, profile.worker] : [profile]).map(({ model, cost }) => ({
+					...base, id: model, name: model, cost: cost ?? base.cost,
+				}));
 			});
 		if (added.length === 0) {
 			models.setProvider(provider);

@@ -1,0 +1,32 @@
+# Trying Gemini in the terminal
+
+Run `pnpm trial:gemini` on the Linux trial host. This opens a separate conversation with Hydrogen. Try sending this message.
+
+> Delegate a quick check to a worker named folders. A fictional shop packs six blue folders and four green folders. Ask for the total using only these numbers, without tools. Tell me what the worker reports.
+
+Wait for the result, then ask the same worker how many remain after removing the green folders. Expect ten, then six. A line containing `decide message guided gemini` confirms Decision 2 answered. A line with `fallback` means Hydrogen supplied the hint instead. A worker that finishes successfully saves its Antigravity conversation ID for follow-ups. Press Ctrl-D at the prompt to exit.
+
+## Scope
+
+- The trial uses the model choices in [trial.json](../profiles/gemini-4-hydrogen/trial.json). The shared bot configuration stays unchanged. Discord, Telegram, publishing and T3 jobs stay off.
+- Hydrogen uses the existing Ember 1.1 voice as its starting point. The trial requests hints on each message and has no holdout group. It is for integration checks, not comparative evaluation.
+- Each Neon job runs the official Antigravity CLI with its own conversation. Workers share the trial workspace. They use Antigravity’s search and a read-only `pclaw/read_page` MCP tool. Only that tool gets automatic approval. The CLI retains its terminal sandbox. This setup is for one account holder.
+- The private trial directory is `~/.local/state/pclaw-gemini-trial`. It contains the API key in `gemini.key` (mode 0600), chat history, decision logs, notes, workspace and a separate Antigravity home. The launcher mounts the trial home for Antigravity and its workspace separately from the API key and the coding account. Keep test inputs synthetic until the billing account and data settings have been verified.
+- Check the isolated login with `scripts/trial-agy.sh login --status` and its quota with `scripts/trial-agy.sh usage`. To reconnect, use `scripts/trial-agy.sh login --no-browser`. The wrapper requires Linux, Bubblewrap and the official `agy` executable on PATH.
+- Chat and decisions use the Gemini API. Check credits and charges on the linked Cloud Billing account. The trial does not enforce a dollar cap.
+
+## Checking source access
+
+Ask Hydrogen to delegate a lookup of Node.js 24 in the official Node.js release schedule on GitHub. Ask for the codename, LTS start date, end date and exact source URL. Compare the answer with the [official schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json).
+
+Antigravity [restricts networking in terminal commands](https://antigravity.google/docs/sandbox/). An error resolving a hostname from shell commands can occur even when search works. The trial mounts its own read-only MCP configuration inside the launcher. The page reader accepts public HTTPS domains on port 443, checks and pins an IPv4 address for every hop, and returns text, JSON or XML up to 2 MiB in 8,000-character windows. It has no logged-in browser, cookies or JavaScript rendering. It cannot read private sites or hosts that only have IPv6.
+
+## Running the bots
+
+Both hosts read [the shared selection](../profiles/active.json). Store the Gemini project key in `$PCLAW_HOME/gemini.key` with mode 0600 on each bot host. It supplies Hydrogen, Decision 2 and SSH workers. Keep it out of VM files, worker environments and the shared Pi login. Existing worker sessions retain their original provider for follow-ups.
+
+Pinchy runs local Neon workers using the dedicated Antigravity login described above. The launcher mounts the worker directory, read-only inbox and configured skills. The terminal keeps its network restrictions. The trial and Pinchy share the dedicated Pro login and its quota.
+
+Grug runs Neon through the paid Gemini API on the bot host. Each person's shell and file tools use their own VM. Search and page reads use the configured search services. The API balance covers Grug's worker calls as well as chat and decisions for both bots. Check billing in AI Studio. The service does not enforce a separate budget.
+
+New Neon jobs accept follow-ups after completion. The Muse-specific live steering and progress transcript are unavailable for these jobs.

@@ -21,6 +21,7 @@ import { isPagesEnabled } from "./config.ts";
 import { runLocalWorker, type WorkerOptions, type WorkerResult } from "./extensions/workers.ts";
 import { MUSE, musePreamble, museTranscript } from "./muse.ts";
 import { type LiveWorkerHandle, PCLAW_PWD_PREFIX, runMuseMsp } from "./muse-msp.ts";
+import { runRemoteGemini } from "./remote-gemini.ts";
 import { SLUG } from "./pages.ts";
 import type { ResolvedUser, UserRegistry } from "./users.ts";
 
@@ -193,6 +194,7 @@ export function createLocalSandbox(options: {
 			const effective: WorkerOptions = {
 				...req.workerOptions,
 				cwd: workDir,
+				inbox: inboxDir,
 				sessionDir: req.sessionDir,
 				...(options.allowPages === undefined ? {} : { allowPages: options.allowPages }),
 			};
@@ -472,10 +474,35 @@ export function createSshSandbox(options: SshSandboxOptions): WorkerSandbox {
 			// Persistent VM is pre-provisioned; never create or mutate VMs here.
 		},
 		async runWorker(req) {
+			if (req.job.provider === "antigravity") {
+				mkdirSync(req.sessionDir, { recursive: true, mode: 0o700 });
+				try {
+					const result = await runRemoteGemini(req, {
+						getFile: this.getFile.bind(this),
+						...(allowPages ? { pageSkill: siteDir + "/skills/page/SKILL.md" } : {}),
+						shell: (command, signal) => new Promise<string>((resolveCommand, reject) => {
+							const script = `export PATH="$HOME/.local/bin:$PATH"; cd ${remotePathExpr(workDir)} && exec bash -s`;
+							const child = spawnFn(sshCommand, [...SSH_BASE_ARGS, host, script], {
+								stdio: ["pipe", "pipe", "pipe"], env: sshEnv(), signal,
+							});
+							let output = "";
+							const append = (data: Buffer) => { if (output.length < 16000) output += data.toString(); };
+							child.stdout.on("data", append);
+							child.stderr.on("data", append);
+							child.on("error", reject);
+							child.on("close", (code) => resolveCommand(`Exit ${code}\n${output}`));
+							child.stdin.on("error", reject).end(command + "\n");
+						}),
+					});
+					return { ...result, output: clip(result.output) };
+				} finally {
+					await cleanupRemoteBrowsers();
+				}
+			}
 			if (req.job.provider !== MUSE) {
 				return {
 					ok: false,
-					output: `SSH sandbox requires workerProvider "muse" (got "${req.job.provider}").`,
+					output: `SSH sandbox requires workerProvider "muse" or "antigravity" (got "${req.job.provider}").`,
 				};
 			}
 			mkdirSync(req.sessionDir, { recursive: true, mode: 0o700 });

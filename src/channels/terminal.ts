@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import type { Context } from "@earendil-works/chord/context";
 import type { Agent } from "../agent.ts";
@@ -6,7 +7,7 @@ import { deliver } from "../delivery.ts";
 import { stamp } from "../time.ts";
 
 /** Talk to pclaw in the terminal. Uses its own storage, so it works while the Discord bot runs. */
-export async function chatInTerminal(agent: Agent, config: Config, context: Context): Promise<void> {
+export async function chatInTerminal(agent: Agent, config: Config, context: Context, guideMessages = false): Promise<void> {
 	const conversation = await agent.conversationFor("terminal", context);
 	const delivery = await deliver(
 		agent.harness,
@@ -28,7 +29,10 @@ export async function chatInTerminal(agent: Agent, config: Config, context: Cont
 			lines.prompt();
 			continue;
 		}
-		const content = `[${stamp(Date.now(), config.timeZone)}]\n${line}`;
+		const guidance = guideMessages
+			? await agent.jobs.guideMessage({ id: randomUUID(), text: line, channel: "terminal", conversationId: conversation.id })
+			: undefined;
+		const content = `[${stamp(Date.now(), config.timeZone)}]\n${line}${guidance === undefined ? "" : `\n${guidance}`}`;
 		await conversation.submit({ type: "input", content, whenBusy: "steer" }, context);
 	}
 	await delivery.stop();

@@ -12,7 +12,7 @@ test("every bot shares one model choice, kept in the repo with a profile that ex
 	const shared = JSON.parse(read("profiles/active.json")) as Record<string, string>;
 	assert.deepEqual(Object.keys(shared), MODEL_CHOICE_KEYS.filter((key) => key in shared));
 	assert.ok(listProfiles().includes(shared.profile!), `profiles/${shared.profile}/ exists`);
-	assert.equal(shared.workerProvider, "muse");
+	assert.deepEqual(shared, JSON.parse(read("profiles/gemini-4-hydrogen/trial.json")));
 	// config.ts reads it after config.json, so a bot's own config can't pick a different model.
 	assert.match(read("src/config.ts"), /\{ \.\.\.defaults, \.\.\.readStored\(\), \.\.\.readModelChoice\(\), \.\.\.defined \}/);
 });

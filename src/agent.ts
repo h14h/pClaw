@@ -262,6 +262,7 @@ export async function openAgent(
 		hasRemotePagesUsers;
 
 	const workers = options.workers ?? workerOptions(config, paths, promptResolver);
+	if (users.enabled) workers.models = models;
 	prepareWorkspace(workers);
 	const sandboxes =
 		options.sandboxes ??
@@ -356,10 +357,13 @@ export async function openAgent(
 		config.decisionFallback === false || config.provider === "faux"
 			? undefined
 			: { models, provider: config.provider, model: config.decisionFallbackModel ?? config.model };
+	const decisionModel = config.provider === "faux" || options.decisions ? undefined : config.decisionModel;
+	const apiKey = decisionModel ? (await models.getAuth("google"))?.auth.apiKey : undefined;
+	if (decisionModel && !apiKey) throw new Error("Gemini Decisions needs Google API credentials.");
 	const decisions =
 		options.decisions ??
 		decisionClient({
-			url: config.decisionUrl,
+			...(decisionModel && apiKey ? { gemini: { model: decisionModel, apiKey } } : { url: config.decisionUrl }),
 			logFile: paths.decisions,
 			holdout: config.decisionHoldout,
 			prompts: promptResolver,

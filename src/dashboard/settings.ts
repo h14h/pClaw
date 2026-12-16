@@ -26,16 +26,18 @@ export function settingsApi(options: { agent: Agent; config: Config; models: Mod
 	function modelOptions(): ModelOption[] {
 		// Muse is offered for workers even while they run in pi, so they can be switched to it.
 		const providers = new Set([config.provider, workers.provider, MUSE]);
-		return [...providers].flatMap((provider) =>
-			provider === MUSE
-				? museModels(workers.provider === MUSE ? workers.model : "muse-wonder-full-1.0").map(({ id, name }) => ({ provider, id, name, thinkingLevels: MUSE_THINKING_LEVELS }))
-				: models.getModels(provider).map((model) => ({
-						provider,
-						id: model.id,
-						name: model.name,
-						thinkingLevels: getSupportedThinkingLevels(model),
-					})),
-		);
+		return [...providers].flatMap((provider): ModelOption[] => {
+			if (provider === "antigravity") {
+				return [{ provider, id: workers.model, name: workers.model, thinkingLevels: ["medium", "high"] }];
+			}
+			if (provider === MUSE) {
+				return museModels(workers.provider === MUSE ? workers.model : "muse-wonder-full-1.0")
+					.map(({ id, name }) => ({ provider, id, name, thinkingLevels: MUSE_THINKING_LEVELS }));
+			}
+			return models.getModels(provider).map((model) => ({
+				provider, id: model.id, name: model.name, thinkingLevels: getSupportedThinkingLevels(model),
+			}));
+		});
 	}
 
 	function get(): Settings {
@@ -63,6 +65,7 @@ export function settingsApi(options: { agent: Agent; config: Config; models: Mod
 
 	async function updateModels(update: ModelsUpdate, context: Context): Promise<Settings> {
 		// Validate both before applying either.
+		if (update.front?.provider === "antigravity") throw new SettingsError("Antigravity runs workers only.");
 		if (update.front?.provider === MUSE) throw new SettingsError("Muse Code runs workers only. Pick a pi model for the model you talk to.");
 		const front = update.front === undefined ? undefined : { ...update.front, thinkingLevel: validate(update.front) };
 		const worker = update.worker === undefined ? undefined : { ...update.worker, thinkingLevel: validate(update.worker) };

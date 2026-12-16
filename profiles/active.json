@@ -1,6 +1,8 @@
 {
-	"profile": "muse-ember-1.1",
-	"workerProvider": "muse",
-	"workerModel": "muse-wonder-full-1.0",
-	"workerThinkingLevel": "high"
+	"profile": "gemini-4-hydrogen",
+	"workerProvider": "antigravity",
+	"workerModel": "gemini-4-neon",
+	"workerThinkingLevel": "high",
+	"workerQuickThinkingLevel": "medium",
+	"decisionModel": "gemini-decision-2"
 }

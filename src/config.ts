@@ -11,6 +11,7 @@ const piAgentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "ag
 
 export const paths = {
 	config: join(home, "config.json"),
+	geminiKey: join(home, "gemini.key"),
 	db: join(home, "pclaw.sqlite"),
 	chatDb: join(home, "chat.sqlite"),
 	/** SQLite database holding distilled session episodes and FTS5 recall index. 0600. */
@@ -173,7 +174,7 @@ export type Config = {
 	workerCommand: string;
 	/** Muse Code, for workers on the `muse` provider. */
 	museCommand: string;
-	/** `muse` runs worker jobs in Muse Code; any other provider runs them in pi. */
+	/** `muse` runs worker jobs in Muse Code. Antigravity uses the dedicated CLI locally and the Google API for SSH workers. */
 	workerProvider: string;
 	workerModel: string;
 	workerThinkingLevel: ModelThinkingLevel;
@@ -239,6 +240,8 @@ export type Config = {
 	 * front model answers the same questions in a small structured prompt (see `decisionFallback`).
 	 */
 	decisionUrl?: string;
+	/** Gemini Decisions takes precedence over the legacy HTTP service when selected. */
+	decisionModel?: string;
 	/** Whether the front model stands in for the decision model when it's unset or down. Default true. */
 	decisionFallback?: boolean;
 	/** The model for that stand-in, on the front model's provider. Defaults to the front model. */
@@ -334,7 +337,7 @@ function readStored(): StoredConfig {
  * (tests use a temporary file).
  */
 export const modelChoiceFile = process.env.PCLAW_MODEL_CHOICE ?? fileURLToPath(new URL("../profiles/active.json", import.meta.url));
-export const MODEL_CHOICE_KEYS = ["profile", "workerProvider", "workerModel", "workerThinkingLevel", "workerQuickThinkingLevel"] as const;
+export const MODEL_CHOICE_KEYS = ["profile", "workerProvider", "workerModel", "workerThinkingLevel", "workerQuickThinkingLevel", "decisionModel"] as const;
 export type ModelChoice = Partial<Pick<Config, (typeof MODEL_CHOICE_KEYS)[number]>>;
 
 export function readModelChoice(file = modelChoiceFile): ModelChoice {

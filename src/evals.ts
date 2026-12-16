@@ -65,7 +65,7 @@ const { Notes } = await import("./extensions/notes.ts");
 const { listProfiles, loadProfile, registerProfiles } = await import("./profiles.ts");
 type JobBackend = import("./extensions/jobs.ts").JobBackend;
 
-const config = { ...loadConfig(), t3AllowSend: true, timeZone: "America/Chicago", decisionUrl: undefined };
+const config = { ...loadConfig(), t3AllowSend: true, timeZone: "America/Chicago", decisionUrl: undefined, decisionModel: undefined };
 const models = createModels({ credentials: new FileCredentialStore(config.authFile) });
 models.setProvider(metaProvider());
 await registerProfiles(models, listProfiles().map((each) => loadProfile(each)));

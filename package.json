@@ -13,6 +13,7 @@
     "start": "node src/main.ts start",
     "setup": "node src/main.ts setup",
     "chat": "node src/main.ts chat",
+    "trial:gemini": "scripts/gemini-trial.sh",
     "search-bench": "node src/search-bench.ts",
     "evals": "node src/evals.ts",
     "evals:memory": "node src/memory-evals.ts",

@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import type { Models } from "@earendil-works/pi-ai/models";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -33,7 +34,7 @@ import { currentAsk, FAILED, isEmoji, Reactions, setReaction, STEERED, WORKING }
 /**
  * Workers are coding agents on a slower, smarter model: Muse Code (worker provider `muse`), T3 Code threads
  * (provider `t3`: each job is a full-access T3 thread, launched in its own worktree when a project is configured),
- * or pi (any other provider, with pi's default coding-agent prompt and tools). The front model writes a brief, a
+ * Antigravity (isolated local trial), or pi with its default prompt and tools. The front model writes a brief, a
  * durable task runs the agent to completion and posts the result back into the conversation as a
  * `<worker-report>`, and the front model tells the person what matters. Each worker keeps one session in the
  * harness it started in — for T3, the thread id, kept in `t3_<session id>.json` beside the other session files —
@@ -94,7 +95,12 @@ export type WorkerOptions = {
 	/** pi. */
 	command: string;
 	museCommand: string;
-	/** For new jobs: `muse` runs Muse Code; any other provider runs pi with it. */
+	/** Explicit, isolated Antigravity CLI launcher. Never default to the coding login. */
+	agyCommand?: string;
+	inbox?: string;
+	/** Host-side inference for workers whose tools run in an SSH sandbox. */
+	models?: Models;
+	/** Local jobs use Muse, T3, Antigravity or a pi model provider. */
 	provider: string;
 	model: string;
 	/** A pi provider and model for pi jobs from before Muse workers, when new jobs go to Muse. */
@@ -128,13 +134,14 @@ export type Depth = "quick" | "deep";
 
 export function workerOptions(
 	config: Config,
-	paths: { work: string; workerSessions: string; t3Auth?: string },
+	paths: { work: string; inbox?: string; workerSessions: string; t3Auth?: string },
 	promptResolver?: PromptResolver,
 ): WorkerOptions {
 	const allowPages = isPagesEnabled(config, "local");
 	const builtinSkills = allowPages ? [PAGE_SKILL] : [];
 	const t3Enabled = isT3Enabled(config);
 	return {
+		...(paths.inbox ? { agyCommand: fileURLToPath(new URL("../../scripts/trial-agy.sh", import.meta.url)), inbox: paths.inbox } : {}),
 		command: config.workerCommand,
 		museCommand: config.museCommand,
 		provider: config.workerProvider,
@@ -181,7 +188,7 @@ export type WorkerResult = { ok: boolean; output: string };
 export function jobOf(options: WorkerOptions, job: Partial<Job>): Job {
 	if (job.provider !== undefined && job.model !== undefined) return { provider: job.provider, model: job.model };
 	// Jobs with no provider of their own are pi jobs from before Muse/T3 workers, so they stay in pi.
-	return options.provider === MUSE || options.provider === T3 ? options.piFallback : { provider: options.provider, model: options.model };
+	return options.provider === MUSE || options.provider === T3 || options.provider === "antigravity" ? options.piFallback : { provider: options.provider, model: options.model };
 }
 
 /** Run one local turn of the worker's session with explicit thinking level (used by local sandbox and `runWorker`). */
@@ -194,6 +201,7 @@ export function runLocalWorker(
 	job: Job,
 	onHandle?: (handle: LiveWorkerHandle) => void,
 ): Promise<WorkerResult> {
+	if (job.provider === "antigravity") return runAntigravity(options, job, sessionId, message, thinking, signal);
 	if (job.provider === T3) return runT3(options, job, sessionId, message, signal);
 	return job.provider === MUSE
 		? runMuse(options, job, sessionId, message, thinking, signal, onHandle)
@@ -207,7 +215,7 @@ export function runWorker(
 	message: string,
 	signal?: AbortSignal,
 	depth: Depth = "deep",
-	job: Job = jobOf(options, {}),
+	job: Job = { provider: options.provider, model: options.model },
 	onHandle?: (handle: LiveWorkerHandle) => void,
 ): Promise<WorkerResult> {
 	const thinking = depth === "quick" ? options.quickThinkingLevel : options.thinkingLevel;
@@ -299,6 +307,52 @@ function runPi(options: WorkerOptions, job: Job, sessionId: string, message: str
 		undefined,
 		extraEnv,
 	);
+}
+
+/** Run the official agent on a complete brief. Only its final report goes back to pclaw. */
+async function runAntigravity(
+	options: WorkerOptions, job: Job, sessionId: string, message: string, thinking: string, signal?: AbortSignal,
+): Promise<WorkerResult> {
+	const command = options.agyCommand;
+	if (!command) return { ok: false, output: "No isolated Antigravity launcher configured." };
+	const file = join(options.sessionDir, `agy_${sessionId}.txt`);
+	const previous = existsSync(file) ? readFileSync(file, "utf8").trim() : undefined;
+	const args = [
+		"--model", `${job.model}-${thinking}`, "--input-format", "stream-json", "--output-format", "stream-json",
+		"--settings", JSON.stringify({ permissions: { allow: ["mcp(pclaw/read_page)"] } }),
+		"--disable-slash-commands", ...(previous ? ["--conversation", previous] : []),
+	];
+	const skills = options.skills.filter((dir) => dir !== PAGE_SKILL && existsSync(join(dir, "SKILL.md")));
+	const references = [...skills, ...(options.allowPages ? ["/opt/pages/skills/page"] : [])].map((dir) => dir + "/SKILL.md");
+	const preamble = previous ? "" : `${readFileSync(options.promptFile, "utf8")}\nUse search_web for search. To verify sources, use the pclaw MCP read_page tool with the public HTTPS URL. The terminal has no network access.\n${references.length ? "Read the appropriate skill before using it: " + references.join(", ") : ""}\n\n`;
+	const content = `${preamble}Message from pclaw:\n\n${message}`;
+	return new Promise((resolve, reject) => {
+		const child = execFile(command, args, {
+			cwd: options.cwd, timeout: options.timeoutMs, signal, maxBuffer: 8 * 1024 * 1024,
+			env: {
+				HOME: process.env.HOME, PATH: process.env.PATH, PCLAW_AGY_WORK: options.cwd, PCLAW_AGY_INBOX: options.inbox, PCLAW_AGY_SKILLS: skills.join("\n"),
+				...(options.allowPages ? workerPagesEnv(options) : {}),
+			},
+		}, (error, stdout) => {
+			if (signal?.aborted) return reject(signal.reason);
+			if (error) return resolve({ ok: false, output: error.killed ? "Antigravity was interrupted or timed out." : `Antigravity failed (${error.code}). Check the dedicated Antigravity login.` });
+			try {
+				for (const line of stdout.trim().split("\n").reverse()) {
+					const event = JSON.parse(line) as { event?: string; result?: { status?: string; response?: string; conversation_id?: string } };
+					if (event.event !== "result") continue;
+					const result = event.result;
+					if (result?.status !== "SUCCESS" || typeof result.response !== "string" || typeof result.conversation_id !== "string") break;
+					writeFileSync(file, result.conversation_id, { mode: 0o600 });
+					return resolve({ ok: true, output: clip(result.response.trim()) });
+				}
+			} catch {
+				return resolve({ ok: false, output: "Could not read or save the Antigravity result." });
+			}
+			resolve({ ok: false, output: "Antigravity did not return a successful result." });
+		});
+		// An early exit can close stdin before the brief is written. execFile reports the exit above.
+		child.stdin?.on("error", () => {}).end(JSON.stringify({ event: "user", message: { content } }) + "\n");
+	});
 }
 
 async function runMuse(
