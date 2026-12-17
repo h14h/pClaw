@@ -242,3 +242,49 @@ test("a tool completing in place counts as new progress once", () => {
 	assert.deepEqual(done.fresh, [result]);
 	assert.deepEqual(workerActivitySince([result], 1, done.pending).fresh, []);
 });
+
+test("Antigravity empty result after tool permission denial fails with the tool error instead of an empty report", async (t) => {
+	const { dir, worker } = setup(t);
+	worker.agyCommand = join(dir, "fake-agy-denied");
+	writeFileSync(worker.agyCommand, `#!/usr/bin/env node
+const emit = event => console.log(JSON.stringify(event));
+const step = update => emit({event:"step_update",step_update:update});
+emit({event:"init",conversation_id:"denied-session"});
+step({step_type:"user_input",state:"DONE",step_index:0});
+step({step_type:"tool",step_index:1,state:"ACTIVE",tool_name:"run_command",tool_info:{parameters:{CommandLine:"sudo -n ls"}}});
+step({step_type:"tool",step_index:1,state:"ERROR",tool_name:"run_command",tool_info:{output:"",error:JSON.stringify({type:"TOOL_ERROR",message:"permission check failed for unsandboxed command: user denied permission"})}});
+step({step_type:"tool",step_index:2,state:"CANCELED",tool_name:"run_command",tool_info:{parameters:{CommandLine:"df -h"},output:""}});
+emit({event:"result",result:{status:"SUCCESS",conversation_id:"denied-session",response:""}});
+`, { mode: 0o700 });
+	const result = await runWorker(worker, "denied", "check host", undefined, "quick");
+	assert.equal(result.ok, false);
+	assert.match(result.output, /without a reply after a tool error/i);
+	assert.match(result.output, /permission check failed for unsandboxed command/);
+});
+
+test("Antigravity empty result falls back to streamed agent_response text, or fails when nothing was said", async (t) => {
+	const { dir, worker } = setup(t);
+	worker.agyCommand = join(dir, "fake-agy-fallback");
+	writeFileSync(worker.agyCommand, `#!/usr/bin/env node
+const emit = event => console.log(JSON.stringify(event));
+const step = update => emit({event:"step_update",step_update:update});
+emit({event:"init",conversation_id:"fallback-session"});
+step({step_type:"user_input",state:"DONE",step_index:0});
+step({step_type:"agent_response",state:"ACTIVE",step_index:1,text_delta:"streamed answer"});
+step({step_type:"agent_response",state:"DONE",step_index:1});
+emit({event:"result",result:{status:"SUCCESS",conversation_id:"fallback-session",response:""}});
+`, { mode: 0o700 });
+	const streamed = await runWorker(worker, "streamed", "say hi", undefined, "quick");
+	assert.equal(streamed.ok, true);
+	assert.equal(streamed.output, "streamed answer");
+
+	worker.agyCommand = join(dir, "fake-agy-empty");
+	writeFileSync(worker.agyCommand, `#!/usr/bin/env node
+const emit = event => console.log(JSON.stringify(event));
+emit({event:"init",conversation_id:"empty-session"});
+emit({event:"result",result:{status:"SUCCESS",conversation_id:"empty-session",response:"   "}});
+`, { mode: 0o700 });
+	const empty = await runWorker(worker, "empty", "say hi", undefined, "quick");
+	assert.equal(empty.ok, false);
+	assert.match(empty.output, /without a reply/i);
+});

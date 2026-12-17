@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { attentionEvents, authorizeUrl, codeChallenge, lastAssistantText, launchedThreadId, parseProjects, parseThreads, pickTools, runT3Turn, T3Client } from "./t3-client.ts";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createToolSearchTool } from "@earendil-works/pi-durable/tool-search";
+import { t3Extension } from "./extensions/t3.ts";
+import { attentionEvents, authorizeUrl, codeChallenge, lastAssistantText, launchedThreadId, pairedClient, parseProjects, parseThreads, pickTools, runT3Turn, saveT3Store, T3Client } from "./t3-client.ts";
 
 /** A minimal fake of T3's Streamable-HTTP MCP endpoint: initialize, tools/list, tools/call. */
 async function fakeT3(threads: unknown) {
@@ -87,6 +93,7 @@ test("T3 MCP client lists and reads threads through the discovered tools", async
 		await client.getThread("th-1", "proj-span");
 		assert.deepEqual(fake.calls[2]?.args, { threadId: "th-1", projectId: "proj-span" });
 		await assert.rejects(new T3Client(fake.url, "wrong-token").listThreads(), /invalid_mcp_credential|401/);
+		await assert.rejects(new T3Client(fake.url, "wrong-token").listThreads(), /t3_start_pairing/);
 	} finally {
 		await fake.close();
 	}
@@ -229,4 +236,34 @@ test("PKCE challenge is the S256 of the verifier and the authorize URL carries i
 	);
 	assert.equal(url.searchParams.get("code_challenge_method"), "S256");
 	assert.equal(url.searchParams.get("response_type"), "code");
+});
+
+test("pairedClient rejects an expired token without a refresh token and points to t3_start_pairing", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "pclaw-t3-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const storeFile = join(dir, "t3.json");
+	saveT3Store(storeFile, {
+		clientId: "client-1",
+		accessToken: "expired-token",
+		expiresAt: Date.now() - 10_000,
+	});
+	await assert.rejects(pairedClient("http://127.0.0.1:1", storeFile), /expired.*t3_start_pairing/i);
+});
+
+test("tool_search finds t3_start_pairing on natural pair and auth queries", async () => {
+	const ext = t3Extension({
+		t3Url: "http://127.0.0.1:1",
+		storeFile: "/tmp/unused.json",
+		redirectUri: "http://127.0.0.1:7421/t3/callback",
+		allowSend: false,
+		pollMs: 60_000,
+		timeZone: "UTC",
+	});
+	const searchTool = createToolSearchTool();
+	const api = { agent: async () => ({ deferred: ext.tools ?? [] }) } as unknown as Parameters<typeof searchTool.execute>[1];
+	for (const query of ["t3 pair status", "t3 pair", "re-pair t3", "t3 401 expired", "t3_start_pairing"]) {
+		const res = await searchTool.execute({ query }, api, context);
+		const loaded = (res.details as { loaded: string[] }).loaded;
+		assert.ok(loaded.includes("t3_start_pairing"), `expected t3_start_pairing for query ${JSON.stringify(query)}, got ${loaded.join(", ")}`);
+	}
 });
