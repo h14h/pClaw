@@ -31,6 +31,17 @@ function describe(step: Step) {
 	return { name, args: { ...rest, query: Query ?? rest.query, command: CommandLine ?? rest.command, path: TargetFile ?? AbsolutePath ?? rest.path } };
 }
 
+function toolErrorMessage(raw: string): string {
+	const trimmed = raw.trim();
+	try {
+		const parsed = JSON.parse(trimmed) as { message?: unknown };
+		if (typeof parsed?.message === "string" && parsed.message.trim()) return parsed.message.trim().slice(0, 500);
+	} catch {
+		// Plain text error.
+	}
+	return trimmed.slice(0, 500);
+}
+
 /** The CLI queues additional stdin lines. To redirect before the next action, interrupt
  * inference after the current tool finishes, then continue the same conversation. */
 export function antigravityTurn(turn: NeonTurn, options: {
@@ -54,6 +65,7 @@ export function antigravityTurn(turn: NeonTurn, options: {
 		let result: WorkerResult | undefined;
 		let text = "";
 		let lastText = "";
+		let lastToolError = "";
 		let kill: NodeJS.Timeout | undefined;
 		const interrupt = () => {
 			if (kill) return;
@@ -75,11 +87,26 @@ export function antigravityTurn(turn: NeonTurn, options: {
 				}
 				if (event.event === "result") {
 					const value = event.result;
+					if (value?.conversation_id) writeFileSync(file, value.conversation_id, { mode: 0o600 });
 					if (value?.status === "SUCCESS" && value.conversation_id && typeof value.response === "string") {
-						writeFileSync(file, value.conversation_id, { mode: 0o600 });
-						const output = value.response.trim();
-						if (output !== lastText) log.text(output);
-						result = { ok: true, output };
+						const output = value.response.trim() || lastText;
+						if (output) {
+							if (output !== lastText) log.text(output);
+							result = { ok: true, output };
+						} else {
+							const detail = lastToolError
+								? `Antigravity stopped without a reply after a tool error: ${toolErrorMessage(lastToolError)}`
+								: "Antigravity finished without a reply.";
+							log.text(detail);
+							result = { ok: false, output: detail };
+						}
+					} else if (value?.status && value.status !== "SUCCESS") {
+						const response = typeof value.response === "string" ? value.response.trim() : "";
+						const detail = response || (lastToolError
+							? `Antigravity ended (${value.status}) after a tool error: ${toolErrorMessage(lastToolError)}`
+							: `Antigravity ended with status ${value.status}.`);
+						log.text(detail);
+						result = { ok: false, output: detail };
 					}
 				}
 				const step = event.step_update;
@@ -103,8 +130,12 @@ export function antigravityTurn(turn: NeonTurn, options: {
 						log.call(call.id, name, args);
 					}
 					if (["DONE", "FAILED", "ERROR", "CANCELLED", "CANCELED"].includes(step.state)) {
-						const value = step.tool_info?.output ?? step.tool_info?.error ?? "";
-						log.result(call.id, call.name, typeof value === "string" ? value : JSON.stringify(value), step.state !== "DONE" || Boolean(step.tool_info?.error));
+						const rawOutput = step.tool_info?.output;
+						const value = rawOutput !== undefined && rawOutput !== "" ? rawOutput : (step.tool_info?.error ?? "");
+						const formatted = typeof value === "string" ? value : JSON.stringify(value);
+						const isError = step.state !== "DONE" || Boolean(step.tool_info?.error);
+						log.result(call.id, call.name, formatted, isError);
+						if (isError && formatted.trim()) lastToolError = formatted;
 						active.delete(index);
 						completed.add(index);
 					}

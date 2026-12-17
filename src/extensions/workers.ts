@@ -319,7 +319,7 @@ async function runAntigravity(
 	if (!command) return { ok: false, output: "No isolated Antigravity launcher configured." };
 	const skills = options.skills.filter((dir) => dir !== PAGE_SKILL && existsSync(join(dir, "SKILL.md")));
 	const references = [...skills, ...(options.allowPages ? ["/opt/pages/skills/page"] : [])].map((dir) => dir + "/SKILL.md");
-	const preamble = `${readFileSync(options.promptFile, "utf8")}\nUse search_web for search. To verify sources, use the pclaw MCP read_page tool with the public HTTPS URL. The terminal has no network access.\n${references.length ? "Read the appropriate skill before using it: " + references.join(", ") : ""}\n\n`;
+	const preamble = `${readFileSync(options.promptFile, "utf8")}\nUse search_web for search. To verify sources, use the pclaw MCP read_page tool with the public HTTPS URL. You run in an isolated container without host access, systemd, sudo, or terminal networking. Never request unsandboxed execution (BypassSandbox): it is denied in non-interactive runs and cancels the turn. If the brief needs host services, sudo, or machine commands, stop and report that immediately and tell pclaw to run it with start_job (background: true) on the host machine instead.\n${references.length ? "Read the appropriate skill before using it: " + references.join(", ") : ""}\n\n`;
 	const { sessionDir, timeoutMs, cwd } = options;
 	const result = await runNeon({ sessionDir, sessionId, message, signal, onHandle, timeoutMs }, (turn) =>
 		antigravityTurn(turn, {
@@ -617,10 +617,11 @@ export function workersExtension(options: WorkerOptions, harness: { current?: Ha
 			defineTool({
 				name: "delegate",
 				description:
-					"Hand a job to a worker: a slower, more capable agent with a shell, files, and the web. Use it for " +
-					"research, comparisons, lookups, browsing, making or reading files, or anything that takes more than a " +
-					"minute of careful work. The worker can't see this conversation, so the brief must stand alone. Its " +
-					"report comes back to you as a <worker-report>.",
+					"Hand a job to a worker: a slower, more capable agent with a sandboxed workspace, files, and the web " +
+					`(no host services, sudo, or access to their machines${options.t3 === undefined ? "" : " — use start_job with background: true for any check or command on mp1, pc1, or mm1"}). ` +
+					"Use it for research, comparisons, lookups, browsing, making or reading files, or anything that takes " +
+					"more than a minute of careful work. The worker can't see this conversation, so the brief must stand " +
+					"alone. Its report comes back to you as a <worker-report>.",
 				parameters: obj({
 					name: str({ description: "Short name for this job, like nas-parts or llc-annual-report." }),
 					brief: str({

@@ -196,7 +196,7 @@ export function t3Extension(options: T3Options) {
 			defineTool({
 				name: "t3_start_pairing",
 				description:
-					"Start (or restart) pairing pclaw with T3 Code. Returns one approval link: give it to them verbatim and tell them to open it, sign in to T3 if asked, and approve pclaw. Read + operate scopes are requested; sending still stays off until enabled separately.",
+					"Pair, re-pair, or reconnect pclaw with T3 Code (start or restart OAuth pairing when unpaired, expired, or getting HTTP 401 / invalid_mcp_credential). Returns one approval link: give it to them verbatim and tell them to open it, sign in to T3 if asked, and approve pclaw. Read + operate scopes are requested; sending still stays off until enabled separately.",
 				parameters: obj({}, { open: true }),
 				execute: async () => {
 					try {
@@ -213,7 +213,7 @@ export function t3Extension(options: T3Options) {
 			defineTool({
 				name: "t3_complete_pairing",
 				description:
-					"Finish T3 pairing from what they paste back: the full redirect address their browser tried to open after approving, or just its code. Only needed when the automatic callback didn't reach pclaw.",
+					"Finish T3 Code pair or re-pair OAuth flow from what they paste back: the full redirect address their browser tried to open after approving, or just its code. Only needed when the automatic callback didn't reach pclaw.",
 				parameters: obj({ input: str({ description: "The pasted redirect URL or authorization code." }) }, { open: true }),
 				execute: async ({ input }) => {
 					try {

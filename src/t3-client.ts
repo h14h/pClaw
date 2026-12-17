@@ -225,15 +225,19 @@ export async function completePairing(options: { t3Url: string; storeFile: strin
 
 async function refreshIfNeeded(t3Url: string, storeFile: string): Promise<string> {
 	const store = loadT3Store(storeFile);
-	if (store.accessToken === undefined) throw new Error("pclaw isn't paired with T3 yet.");
-	if (store.expiresAt === undefined || store.expiresAt > Date.now() + 60_000 || store.refreshToken === undefined || store.clientId === undefined) return store.accessToken;
+	if (store.accessToken === undefined) throw new Error("pclaw isn't paired with T3 yet. Pair with t3_start_pairing.");
+	if (store.expiresAt === undefined || store.expiresAt > Date.now() + 60_000) return store.accessToken;
+	if (store.refreshToken === undefined || store.clientId === undefined) {
+		if (store.expiresAt <= Date.now()) throw new Error("pclaw's T3 pairing has expired. Pair again with t3_start_pairing to reconnect.");
+		return store.accessToken;
+	}
 	const server = await discoverOAuth(t3Url);
 	const response = await reach(fetch, server.tokenEndpoint, {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: store.refreshToken, client_id: store.clientId, resource: server.resource }),
 	});
-	if (!response.ok) throw new Error("pclaw's T3 pairing has expired. Pair again to reconnect.");
+	if (!response.ok) throw new Error("pclaw's T3 pairing has expired. Pair again with t3_start_pairing to reconnect.");
 	const body = (await response.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
 	store.accessToken = body.access_token;
 	if (body.refresh_token !== undefined) store.refreshToken = body.refresh_token;
@@ -471,6 +475,7 @@ export class T3Client {
 		}
 		this.#sessionId = response.headers.get("mcp-session-id") ?? this.#sessionId;
 		const text = await response.text();
+		if (response.status === 401) throw new Error(`pclaw's T3 pairing was rejected (HTTP 401 ${text.slice(0, 300)}). Pair again with t3_start_pairing to reconnect.`);
 		if (!response.ok) throw new Error(`T3 MCP ${method} failed: HTTP ${response.status} ${text.slice(0, 300)}`);
 		if (notification || text === "") return undefined;
 		const body = parseRpcBody(text, response.headers.get("content-type") ?? "");
