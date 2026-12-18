@@ -20,7 +20,7 @@ import { type LiveWorkerHandle, WorkerRunEndedError } from "./muse-msp.ts";
 import { runNeon } from "./neon.ts";
 import { runRemoteGemini } from "./remote-gemini.ts";
 import { formatWorkerProgress } from "./worker-progress.ts";
-import trial from "../profiles/gemini-4-hydrogen/trial.json" with { type: "json" };
+import trial from "../profiles/gemini-4-helium/trial.json" with { type: "json" };
 
 function setup(t: TestContext) {
 	const dir = mkdtempSync(join(tmpdir(), "pclaw-neon-"));

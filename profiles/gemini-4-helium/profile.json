@@ -1,0 +1,16 @@
+{
+	"deferredTools": [
+		"t3_*"
+	],
+	"toolDescriptions": {},
+	"thinkingLevel": "minimal",
+	"provider": "google",
+	"model": "gemini-4-helium",
+	"catalogBase": "gemini-flash-latest",
+	"cost": {
+		"input": 1.5,
+		"output": 7.5,
+		"cacheRead": 0.075,
+		"cacheWrite": 0
+	}
+}

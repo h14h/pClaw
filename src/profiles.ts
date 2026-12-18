@@ -92,15 +92,18 @@ export async function registerProfiles(models: MutableModels, profiles: Profile[
 		const make = Object.entries(module).find(([name, value]) => name.endsWith("Provider") && typeof value === "function")?.[1] as (() => Provider) | undefined;
 		if (make === undefined) throw new Error(`No provider ${id} in pi-ai.`);
 		const provider = make();
-		const added = profiles
-			.filter((profile) => profile.provider === id && profile.catalogBase !== undefined)
-			.flatMap((profile): Model<Api>[] => {
-				const base = provider.getModels().find((model) => model.id === profile.catalogBase);
-				if (!base) return [];
-				return (profile.worker ? [profile, profile.worker] : [profile]).map(({ model, cost }) => ({
-					...base, id: model, name: model, cost: cost ?? base.cost,
-				}));
-			});
+		const existing = new Set(provider.getModels().map((model) => model.id));
+		const added: Model<Api>[] = [];
+		for (const profile of profiles) {
+			if (profile.provider !== id || profile.catalogBase === undefined) continue;
+			const base = provider.getModels().find((model) => model.id === profile.catalogBase);
+			if (!base) continue;
+			for (const entry of profile.worker ? [profile, profile.worker] : [profile]) {
+				if (existing.has(entry.model)) continue;
+				existing.add(entry.model);
+				added.push({ ...base, id: entry.model, name: entry.model, cost: entry.cost ?? base.cost });
+			}
+		}
 		if (added.length === 0) {
 			models.setProvider(provider);
 			continue;

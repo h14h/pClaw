@@ -12,11 +12,11 @@ import { decisionClient } from "./decisions.ts";
 import { Notes } from "./extensions/notes.ts";
 import { workerOptions } from "./extensions/workers.ts";
 import { loadProfile, registerProfiles } from "./profiles.ts";
-import trial from "../profiles/gemini-4-hydrogen/trial.json" with { type: "json" };
+import trial from "../profiles/gemini-4-helium/trial.json" with { type: "json" };
 
 // The trial deliberately has no start/Discord mode and no access to shared Pi credentials.
 if (home !== join(homedir(), ".local/state/pclaw-gemini-trial") ||
-	modelChoiceFile !== fileURLToPath(new URL("../profiles/gemini-4-hydrogen/trial.json", import.meta.url))) {
+	modelChoiceFile !== fileURLToPath(new URL("../profiles/gemini-4-helium/trial.json", import.meta.url))) {
 	throw new Error("Run pnpm trial:gemini with its isolated directories.");
 }
 process.umask(0o077);

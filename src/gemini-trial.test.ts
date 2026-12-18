@@ -4,13 +4,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createModels } from "@earendil-works/pi-ai/models";
+import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import { resolvePage } from "./agy-reader.ts";
 import { defaults } from "./config.ts";
 import { decisionClient, type Questions } from "./decisions.ts";
 import { prepareWorkspace, runWorker, workerOptions } from "./extensions/workers.ts";
-import { loadProfile, registerProfiles } from "./profiles.ts";
-import trial from "../profiles/gemini-4-hydrogen/trial.json" with { type: "json" };
+import { listProfiles, loadProfile, registerProfiles } from "./profiles.ts";
+import trial from "../profiles/gemini-4-helium/trial.json" with { type: "json" };
 
 function scratch(t: TestContext) {
 	const dir = mkdtempSync(join(tmpdir(), "pclaw-gemini-"));
@@ -18,13 +18,19 @@ function scratch(t: TestContext) {
 	return dir;
 }
 
-test("trial profile loads the Hydrogen model with its own rates", async () => {
+test("trial profile loads the Helium model with minimal thinking, its own rates, and no duplicates", async () => {
 	const models = createModels();
+	await registerProfiles(models, listProfiles().map((name) => loadProfile(name)));
 	const profile = loadProfile(trial.profile);
-	await registerProfiles(models, [profile]);
-	const model = models.getModel("google", "gemini-4-hydrogen");
+	assert.equal(profile.thinkingLevel, "minimal");
+	const model = models.getModel("google", "gemini-4-helium");
 	assert.equal(model?.cost.input, 1.5);
 	assert.equal(model?.cost.output, 7.5);
+	assert.equal(model?.cost.cacheRead, 0.075);
+	assert.equal(model?.maxTokens, 65536);
+	assert.ok(model && getSupportedThinkingLevels(model).includes("minimal"));
+	const googleIds = models.getModels("google").map((each) => each.id);
+	assert.equal(googleIds.length, new Set(googleIds).size);
 });
 
 test("Gemini Decisions uses the key only in the header and keeps named answers", async (t) => {

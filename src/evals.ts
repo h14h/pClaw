@@ -66,7 +66,9 @@ const { listProfiles, loadProfile, registerProfiles } = await import("./profiles
 type JobBackend = import("./extensions/jobs.ts").JobBackend;
 
 const config = { ...loadConfig(), t3AllowSend: true, timeZone: "America/Chicago", decisionUrl: undefined, decisionModel: undefined };
-const models = createModels({ credentials: new FileCredentialStore(config.authFile) });
+const geminiKeyFile = join(home, "gemini.key");
+const geminiKey = existsSync(geminiKeyFile) ? readFileSync(geminiKeyFile, "utf8").trim() : undefined;
+const models = createModels({ credentials: new FileCredentialStore(config.authFile, geminiKey) });
 models.setProvider(metaProvider());
 await registerProfiles(models, listProfiles().map((each) => loadProfile(each)));
 

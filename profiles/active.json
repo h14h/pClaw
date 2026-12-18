@@ -1,5 +1,5 @@
 {
-	"profile": "gemini-4-hydrogen",
+	"profile": "gemini-4-helium",
 	"workerProvider": "antigravity",
 	"workerModel": "gemini-4-neon",
 	"workerThinkingLevel": "high",
