@@ -10,6 +10,7 @@ import {
 	type LiveState,
 	UserEntry,
 } from "@earendil-works/pi-durable";
+import { classifyModelError, describeModelError, type ModelFailure, type StatusLines } from "./status-lines.ts";
 
 /** What delivery knows about an outgoing reply beyond its text. */
 export type SendMeta = {
@@ -26,6 +27,11 @@ export type Outbox = {
 	send(text: string, entry: EntryId, meta?: SendMeta): Promise<void>;
 	/** Called with true when the agent starts working on something and false when it's done. */
 	working(busy: boolean): void;
+	/**
+	 * Show a passing status line (a failed model request being retried), replacing the one shown before; undefined
+	 * takes it down. A channel without one just gets the final word through `send`.
+	 */
+	status?(text: string | undefined): Promise<void>;
 };
 
 /** The last assistant entry sent out, so a restart neither drops nor repeats replies. */
@@ -41,6 +47,20 @@ const Delivered = defineDoc<{ last?: EntryId }>({
 
 export const SILENT = "NO_REPLY";
 
+/**
+ * An `Outbox.status` that dissolves: each line goes up before the one it replaces comes down, so the chat never gaps,
+ * and undefined takes the last one down.
+ */
+export function dissolvingStatus<Id>(post: (text: string) => Promise<Id | undefined>, remove: (id: Id) => Promise<void>) {
+	let current: Id | undefined;
+	return async (text: string | undefined): Promise<void> => {
+		const previous = current;
+		current = undefined;
+		if (text !== undefined) current = await post(text);
+		if (previous !== undefined) await remove(previous);
+	};
+}
+
 export type Reply =
 	/** Text written alongside tool calls, mid-run. */
 	| { kind: "interim"; text: string }
@@ -50,7 +70,7 @@ export type Reply =
 	 * A model request that failed. The harness may retry it, writing a new entry for each attempt, so this is only said
 	 * if nothing follows it before the run ends.
 	 */
-	| { kind: "error"; text: string };
+	| { kind: "error"; text: string; failure: ModelFailure };
 
 export function readReply(entry: EntryRecord): Reply | undefined {
 	if (!AssistantEntry.is(entry)) return undefined;
@@ -60,7 +80,9 @@ export function readReply(entry: EntryRecord): Reply | undefined {
 
 export function readAssistantReply(message: AssistantMessage): Reply | undefined {
 	if (message.stopReason === "aborted") return undefined;
-	if (message.stopReason === "error") return { kind: "error", text: describeModelError(message.errorMessage) };
+	if (message.stopReason === "error") {
+		return { kind: "error", text: describeModelError(message.errorMessage), failure: classifyModelError(message.errorMessage) };
+	}
 	const text = message.content
 		.flatMap((part) => (part.type === "text" ? [part.text] : []))
 		.filter((text, index, texts) => index === 0 || text !== texts[index - 1])
@@ -69,36 +91,6 @@ export function readAssistantReply(message: AssistantMessage): Reply | undefined
 	if (message.stopReason === "toolUse") return { kind: "interim", text };
 	const silent = text.startsWith(SILENT);
 	return { kind: "final", ...(text === "" || silent ? {} : { text }), silent };
-}
-
-/** A provider turning requests away for load, which passes. Quota and billing limits don't, so they read as errors. */
-const BUSY = /overloaded|high demand|at capacity|server_busy|currently busy|rate.?limit|too many requests|service.?(?:is.?)?(?:temporarily.?)?unavailable|(?<![a-z0-9])(?:429|503|529)(?![a-z0-9])/i;
-const LIMIT = /quota|billing|usage limit|out of budget/i;
-
-/** A provider error as one plain line. Providers wrap JSON in JSON; the innermost message is the readable part. */
-export function describeModelError(raw: string | undefined): string {
-	if (raw !== undefined && BUSY.test(raw) && !LIMIT.test(raw)) return "(the model's overloaded right now and couldn't answer. try again in a minute.)";
-	let message = raw?.trim() ?? "";
-	for (let depth = 0; depth < 4; depth++) {
-		const inner = innerMessage(message);
-		if (inner === undefined) break;
-		message = inner.trim();
-	}
-	message = message.replace(/\s+/g, " ");
-	if (message.length > 200) message = `${message.slice(0, 199)}…`;
-	return `(something broke on my end: ${message === "" ? "unknown error" : message})`;
-}
-
-function innerMessage(text: string): string | undefined {
-	const start = text.indexOf("{");
-	if (start === -1) return undefined;
-	try {
-		const parsed: unknown = JSON.parse(text.slice(start));
-		const error = typeof parsed === "object" && parsed !== null && "error" in parsed ? parsed.error : parsed;
-		if (typeof error === "string") return error;
-		if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string") return error.message;
-	} catch {}
-	return undefined;
 }
 
 /**
@@ -110,16 +102,16 @@ function innerMessage(text: string): string | undefined {
  */
 export function replyCollector() {
 	let interim: string[] = [];
-	let error: string | undefined;
+	let error: Extract<Reply, { kind: "error" }> | undefined;
 	const flush = (): string | undefined => {
-		const held = error === undefined ? interim : [...interim, error];
+		const held = error === undefined ? interim : [...interim, error.text];
 		interim = [];
 		error = undefined;
 		return held.length === 0 ? undefined : held.join("\n\n");
 	};
 	const take = (reply: Reply): string | undefined => {
 		if (reply.kind === "error") {
-			error = reply.text;
+			error = reply;
 			return undefined;
 		}
 		error = undefined;
@@ -134,7 +126,9 @@ export function replyCollector() {
 		}
 		return reply.silent ? undefined : (reply.text ?? held);
 	};
-	return { take, flush };
+	/** The failed request `flush` would end with, if any: its text is the last part of what `flush` returns. */
+	const heldError = () => error;
+	return { take, flush, heldError };
 }
 
 /**
@@ -153,6 +147,8 @@ export async function deliver(
 		 * before them in the transcript, which is durable, so this holds after the run ends or pclaw restarts.
 		 */
 		askOf?: (userEntry: EntryId) => Promise<string | undefined>;
+		/** Writes failed-request lines in the bot's voice; without it they're the plain ones. */
+		status?: StatusLines;
 	} = {},
 ): Promise<{ stop(): Promise<void> }> {
 	const conversation = await harness.conversation(conversationId, context);
@@ -174,6 +170,25 @@ export async function deliver(
 			return undefined;
 		}
 	};
+	/** A status line is up (see `Outbox.status`). */
+	let statusShown = false;
+	/** Bumped by anything that makes a status line being written stale: an answer, a new run. */
+	let statusEpoch = 0;
+	/** The status lines this run has shown, so the next one says something new. */
+	let said: string[] = [];
+	const clearStatus = async () => {
+		if (!statusShown) return;
+		statusShown = false;
+		try {
+			await outbox.status?.(undefined);
+		} catch (error) {
+			console.error("[pclaw] couldn't take down a status line", error);
+		}
+	};
+	const staleStatus = () => {
+		statusEpoch++;
+		said = [];
+	};
 	const send = async (text: string | undefined, entry: EntryId | undefined, user: EntryId | undefined) => {
 		if (text === undefined || entry === undefined) return;
 		try {
@@ -182,6 +197,26 @@ export async function deliver(
 		} catch (error) {
 			console.error("[pclaw] delivery failed", error);
 		}
+		// The answer (or the final word on a failure) replaces the status line, after it lands so the chat never gaps.
+		await clearStatus();
+	};
+	/** A failed request the harness will retry: say so while it waits, written off the queue so no answer waits on it. */
+	const showRetrying = (failure: ModelFailure) => {
+		if (outbox.status === undefined || options.status === undefined) return;
+		const epoch = statusEpoch;
+		void options.status.write(failure, { retrying: true, earlier: said }).then((line) => {
+			if (epoch !== statusEpoch) return;
+			said.push(line);
+			queue = queue.then(async () => {
+				if (epoch !== statusEpoch) return;
+				try {
+					await outbox.status?.(line);
+					statusShown = true;
+				} catch (error) {
+					console.error("[pclaw] couldn't show a status line", error);
+				}
+			});
+		});
 	};
 	const saveDelivered = async (entryId: EntryId) => {
 		try {
@@ -193,25 +228,45 @@ export async function deliver(
 			throw error;
 		}
 	};
-	const sendInOrder = (entry: EntryRecord) => {
+	/** `live` is the conversation's live state as of this entry, when it came in live rather than in a catch-up. */
+	const sendInOrder = (entry: EntryRecord, live?: LiveState) => {
 		lastQueued = entry.id;
 		const user = lastUser;
+		const read = readReply(entry);
+		if (read?.kind === "error") {
+			if (live?.generation?.retry !== undefined) showRetrying(read.failure);
+		} else if (read !== undefined) {
+			staleStatus();
+		}
 		queue = queue.then(async () => {
-			const reply = readReply(entry);
+			const reply = read;
 			if ((reply?.kind === "interim" && reply.text !== "") || reply?.kind === "error") {
 				heldEntry = entry.id;
 				heldUser = user;
 			}
 			const fromHeld = reply?.kind === "final" && reply.text === undefined;
 			await send(reply === undefined ? undefined : collector.take(reply), fromHeld ? heldEntry : entry.id, fromHeld ? heldUser : user);
+			// The retry got somewhere (an answer, or text alongside tools): the status line is done, sent or not.
+			if (reply !== undefined && reply.kind !== "error") await clearStatus();
 			await saveDelivered(entry.id);
 		});
 	};
 	/** A run ended (or a new one began) with text still held: send it. */
 	const flushInOrder = () => {
-		queue = queue.then(() => send(collector.flush(), heldEntry, heldUser));
+		queue = queue.then(async () => {
+			const failed = collector.heldError();
+			let text = collector.flush();
+			if (text !== undefined && failed !== undefined && options.status !== undefined) {
+				const line = await options.status.write(failed.failure, { retrying: false, earlier: said });
+				text = `${text.slice(0, text.length - failed.text.length)}${line}`;
+			}
+			if (failed !== undefined) staleStatus();
+			if (text === undefined) await clearStatus();
+			else await send(text, heldEntry, heldUser);
+		});
 	};
 	const userInOrder = (entry: EntryRecord) => {
+		staleStatus();
 		flushInOrder();
 		lastUser = entry.id;
 	};
@@ -256,10 +311,10 @@ export async function deliver(
 	let working = busy(watch.value);
 	if (working) outbox.working(true);
 
-	const take = (entry: EntryRecord) => {
+	const take = (entry: EntryRecord, live?: LiveState) => {
 		if (entry.id <= seen) return;
 		seen = entry.id;
-		if (AssistantEntry.is(entry)) sendInOrder(entry);
+		if (AssistantEntry.is(entry)) sendInOrder(entry, live);
 		else if (UserEntry.is(entry)) userInOrder(entry);
 	};
 	watch.start(async (call) => {
@@ -277,7 +332,8 @@ export async function deliver(
 				cursor = page.next;
 			} while (cursor !== undefined);
 		}
-		for (const entry of value.entries) take(entry);
+		const live = value.docs["pi.live"] as LiveState | undefined;
+		for (const entry of value.entries) take(entry, live);
 		const now = busy(value);
 		if (now !== working) {
 			working = now;

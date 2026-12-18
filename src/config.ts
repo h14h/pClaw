@@ -246,6 +246,13 @@ export type Config = {
 	decisionFallback?: boolean;
 	/** The model for that stand-in, on the front model's provider. Defaults to the front model. */
 	decisionFallbackModel?: string;
+	/**
+	 * A small local model's OpenAI-compatible server (`…/v1`) that writes the one-line status in the bot's voice when the
+	 * front model fails to answer. Unset, or slow or down, the line is a plain one.
+	 */
+	statusUrl?: string;
+	/** The model name to ask `statusUrl` for. Default "lfm3". */
+	statusModel?: string;
 	/** Gemini transcription model shared by all bots, using the host’s Google API key. */
 	speechModel?: string;
 	/** Local speech server (deploy/speech-server.py), used after Gemini or first when Gemini is disabled. */
@@ -405,6 +412,8 @@ export function loadConfig(): Config {
 		t3Url: env.PCLAW_T3_URL,
 		t3RedirectUri: env.PCLAW_T3_REDIRECT_URI,
 		speechFallbackUrl: env.PCLAW_SPEECH_FALLBACK_URL,
+		statusUrl: env.PCLAW_STATUS_URL,
+		statusModel: env.PCLAW_STATUS_MODEL,
 		speechFallbackModel: env.PCLAW_SPEECH_FALLBACK_MODEL,
 		speechFallbackApiKey: env.PCLAW_SPEECH_FALLBACK_API_KEY,
 	};

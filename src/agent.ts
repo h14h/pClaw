@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { HostCircuitBreaker } from "./circuit-breaker.ts";
+import { type StatusLines, statusLines } from "./status-lines.ts";
 import { type Config, isPagesEnabled, isT3Enabled, paths, resolvePagesDir } from "./config.ts";
 import { episodesExtension } from "./extensions/episodes.ts";
 import { filesExtension, FileSenders } from "./extensions/files.ts";
@@ -71,6 +72,8 @@ export type Agent = {
 	prompts: PromptResolver;
 	/** Shared host circuit breaker across primary LAN/tailnet services (d1 decisions and Parakeet speech). */
 	breaker: HostCircuitBreaker;
+	/** Status lines in the bot's voice for model failures (`statusUrl`), for delivery. */
+	statusLines: StatusLines;
 	/** Unified SQLite episode store + FTS5 recall index (`pclaw-index.sqlite`). */
 	searchIndex: SearchIndex;
 	/** Flush unreviewed conversation entries into `notes.md` immediately (used before `pi.reset`). */
@@ -232,6 +235,10 @@ export async function openAgent(
 		/** Shared per-host circuit breaker for primary LAN/tailnet services. */
 		breaker?: HostCircuitBreaker;
 		now?: () => number;
+		/** First backoff before retrying a failed model request (default the harness's 2s); tests shorten it. */
+		retryDelayMs?: number;
+		/** Writes status lines for failed model requests; tests pass one with a fake server. */
+		statusLines?: StatusLines;
 	},
 	context: Context,
 ): Promise<Agent> {
@@ -242,6 +249,12 @@ export async function openAgent(
 		profileDir: profile.dir,
 		...(config.personaDir === undefined ? {} : { personaDir: config.personaDir }),
 		...(config.voiceFile === undefined ? {} : { voiceFile: config.voiceFile }),
+	});
+	const statusWriter = options.statusLines ?? statusLines({
+		...(config.provider === "faux" || config.statusUrl === undefined ? {} : { url: config.statusUrl }),
+		...(config.statusModel === undefined ? {} : { model: config.statusModel }),
+		voice: () => promptResolver.read("voice"),
+		breaker,
 	});
 	const t3Enabled = isT3Enabled(config);
 	const users = options.users ?? new UserRegistry(config.users, options.homeDir);
@@ -558,7 +571,7 @@ export async function openAgent(
 			registry,
 			settings: {
 				...(channelExtMap.size > 0 ? { extensions: defaultExtensions } : {}),
-				retry: { maxRetries: 3 },
+				retry: { maxRetries: 3, ...(options.retryDelayMs === undefined ? {} : { baseDelayMs: options.retryDelayMs }) },
 				toolExecution: "parallel",
 				compaction: { keepRecentTokens: config.keepRecentTokens },
 			},
@@ -690,6 +703,7 @@ export async function openAgent(
 		workerItems: findWorkerItems,
 		prompts: promptResolver,
 		breaker,
+		statusLines: statusWriter,
 		searchIndex,
 		flushMemory: (conversationId, ctx) => memory.flushMemory(harness, conversationId, ctx),
 		crossClientHint: (conversationId, ctx) =>

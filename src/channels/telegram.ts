@@ -12,7 +12,7 @@ import {
 import type { Agent } from "../agent.ts";
 import type { HostCircuitBreaker } from "../circuit-breaker.ts";
 import { type Config, paths, saveConfig } from "../config.ts";
-import { deliver, type Outbox } from "../delivery.ts";
+import { deliver, dissolvingStatus, type Outbox } from "../delivery.ts";
 import type { Job } from "../extensions/jobs.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { Workers } from "../extensions/workers.ts";
@@ -1419,6 +1419,11 @@ export async function startTelegram(
 		const parsed = parseTelegramAddress(addr);
 		let typing: NodeJS.Timeout | undefined;
 		return {
+			// A failed model request being retried: a silent line, dissolved when replaced or answered.
+			status: dissolvingStatus(
+				async (text) => parsed === undefined ? undefined : (await api.sendFormattedMessage(parsed.chatId, text, { disableNotification: true })).at(-1)?.message_id,
+				(id) => parsed === undefined ? Promise.resolve() : deleteEphemeralIds(parsed.chatId, [id]),
+			),
 			async send(text, entry, meta) {
 				if (parsed === undefined) throw new Error(`Invalid Telegram address ${addr}`);
 				const mode = jobs.delivery(addr, text);
@@ -1565,6 +1570,7 @@ export async function startTelegram(
 		deliveries.set(addr, { stop: async () => undefined });
 		const delivery = await deliver(agent.harness, conversation.id, outbox(addr, conversation), context, {
 			askOf: (userEntry) => agent.askOf(conversation.id, userEntry, context),
+			status: agent.statusLines,
 		});
 		const unsync = await syncReactions(addr, conversation);
 		deliveries.set(addr, {

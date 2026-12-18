@@ -27,7 +27,7 @@ import {
 } from "discord.js";
 import type { Agent } from "../agent.ts";
 import { type Config, paths, saveConfig } from "../config.ts";
-import { deliver, type Outbox } from "../delivery.ts";
+import { deliver, dissolvingStatus, type Outbox } from "../delivery.ts";
 import type { Job, JobState, JobSurface } from "../extensions/jobs.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { Workers } from "../extensions/workers.ts";
@@ -154,6 +154,11 @@ export function discordReply(messageId: string, ping: boolean): Pick<MessageCrea
  * The messages one reply goes out as. About a job: silent unless the front model asked to notify, and then only the
  * first message does (with an owner mention unless `quiet`). `replyTo` quotes that message on the first chunk only.
  */
+/** A status line: never notifies, never mentions. */
+export function statusMessage(text: string): MessageCreateOptions & { flags: MessageFlags.SuppressNotifications } {
+	return { content: text.slice(0, MAX_MESSAGE), flags: MessageFlags.SuppressNotifications, allowedMentions: { parse: [] } };
+}
+
 export function discordMessages(
 	text: string,
 	options: { mode: "ping" | "silent" | "plain" | undefined; ownerId?: string; quiet?: boolean; replyTo?: string },
@@ -306,6 +311,18 @@ export async function startDiscord(agent: Agent, config: Config, context: Contex
 	function outbox(addr: string, conversation: Conversation): Outbox {
 		let typing: NodeJS.Timeout | undefined;
 		return {
+			// A failed model request being retried: a silent line, dissolved when replaced or answered.
+			status: dissolvingStatus(
+				async (text) => {
+					const channel = await target(addr);
+					if (channel === undefined) throw new Error(`Can't reach ${addr}`);
+					return channel.send(statusMessage(text));
+				},
+				(message: Message) => message.delete().then(
+					() => undefined,
+					(error: unknown) => console.warn(`[pclaw] couldn't take down a status line in ${addr}`, error),
+				),
+			),
 			async send(text, entry, meta) {
 				const channel = await target(addr);
 				if (channel === undefined) throw new Error(`Can't reach ${addr}`);
@@ -390,6 +407,7 @@ export async function startDiscord(agent: Agent, config: Config, context: Contex
 		deliveries.set(addr, { stop: async () => undefined });
 		const delivery = await deliver(agent.harness, conversation.id, outbox(addr, conversation), context, {
 			askOf: (userEntry) => agent.askOf(conversation.id, userEntry, context),
+			status: agent.statusLines,
 		});
 		const unsync = await syncReactions(addr, conversation);
 		deliveries.set(addr, {

@@ -1244,3 +1244,86 @@ test("Grug quick_search sets a fallback badge and Telegram retries only the curr
 		agent.searchIndex.close();
 	}
 });
+
+test("startTelegram: a retried model failure shows a silent status that each retry dissolves, and the answer takes it down", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pclaw-tg-status-"));
+	try {
+		const faux = fauxProvider();
+		const models = createModels();
+		models.setProvider(faux.provider);
+		const busy = JSON.stringify({ error: { message: "This model is currently experiencing high demand.", code: 503 } });
+		faux.setResponses([
+			fauxAssistantMessage([], { stopReason: "error", errorMessage: busy }),
+			fauxAssistantMessage([], { stopReason: "error", errorMessage: busy }),
+			fauxAssistantMessage("cli tools, mostly"),
+		]);
+		const config: Config = {
+			...defaults,
+			provider: "faux",
+			model: "faux-1",
+			thinkingLevel: "off",
+			timeZone: "UTC",
+			telegramToken: "fake-token",
+			telegramAllowedUsers: [],
+			telegramAllowedGroups: [],
+		};
+		const statusLines = {
+			async write(_failure: unknown, { retrying, earlier = [] }: { retrying: boolean; earlier?: readonly string[] }) {
+				return retrying ? `brain busy, try #${earlier.length + 2} soon` : "gave up";
+			},
+			async warm() {},
+		};
+		const agent = await openAgent(
+			await openNodeSqliteStorage(join(dir, "pclaw.sqlite")),
+			{ config, models, notes: new Notes(join(dir, "notes.md")), retryDelayMs: 150, statusLines },
+			BACKGROUND_CONTEXT,
+		);
+		const updateQueue: TelegramUpdate[][] = [
+			[{ update_id: 1, message: { message_id: 100, date: 1_700_000_000, chat: { id: 501, type: "private" }, from: { id: 501, first_name: "Henry" }, text: "what are they building with it?" } }],
+		];
+		/** Sends and deletes in order: "send <id> <text> [silent]" and "delete <id>". */
+		const calls: string[] = [];
+		let nextId = 200;
+		const mockFetch: typeof fetch = async (input, init) => {
+			const method = String(input).split("/").pop()!;
+			const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+			if (method === "getMe") return new Response(JSON.stringify({ ok: true, result: { id: 999, is_bot: true, username: "pclaw_test_bot" } }));
+			if (method === "getUpdates") {
+				if (updateQueue.length > 0) return new Response(JSON.stringify({ ok: true, result: updateQueue.shift()! }));
+				return new Promise<Response>((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+				});
+			}
+			if (method === "sendMessage") {
+				const id = ++nextId;
+				calls.push(`send ${id} ${String(body.text)}${body.disable_notification === true ? " [silent]" : ""}`);
+				return new Response(JSON.stringify({ ok: true, result: { message_id: id, date: 1_700_000_010, chat: { id: 501, type: "private" } } }));
+			}
+			if (method === "deleteMessage") calls.push(`delete ${String(body.message_id)}`);
+			return new Response(JSON.stringify({ ok: true, result: true }));
+		};
+		const tg = await startTelegram(agent, config, BACKGROUND_CONTEXT, {
+			apiBase: "https://tg.test",
+			fetchFn: mockFetch,
+			pollTimeoutSeconds: 1,
+			inboxDir: join(dir, "inbox"),
+			voiceDir: join(dir, "voice"),
+		});
+		try {
+			const deadline = Date.now() + 10_000;
+			while (calls.length < 5 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.deepEqual(calls, [
+				"send 201 brain busy, try #2 soon [silent]",
+				"send 202 brain busy, try #3 soon [silent]",
+				"delete 201",
+				"send 203 cli tools, mostly",
+				"delete 202",
+			]);
+		} finally {
+			await tg.stop();
+			await agent.harness.close(BACKGROUND_CONTEXT);
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

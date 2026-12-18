@@ -17,8 +17,13 @@ export async function chatInTerminal(agent: Agent, config: Config, context: Cont
 				process.stdout.write(`\npclaw: ${text}\n\n> `);
 			},
 			working() {},
+			// No message to take down here: each line prints, then the final word.
+			async status(text) {
+				if (text !== undefined) process.stdout.write(`\npclaw … ${text}\n\n> `);
+			},
 		},
 		context,
+		{ status: agent.statusLines },
 	);
 	const lines = createInterface({ input: process.stdin, output: process.stdout });
 	console.log("Talking to pclaw. Ctrl-D to leave.\n");
