@@ -207,10 +207,12 @@ test("status lines come from the local model when they're usable, and the plain 
 
 	replies.push("Brain provider overloaded, will try again soon.", "Status: overloaded (5 words)");
 	assert.equal(await lines.write(busy, { retrying: true }), "Brain provider overloaded, will try again soon.");
-	const body = requests[0] as { messages: { role: string; content: string }[]; chat_template_kwargs: unknown };
+	const body = requests[0] as { messages: { role: string; content: string }[]; logit_bias: unknown; chat_template_kwargs?: unknown };
 	assert.equal(body.messages[0]?.content, "You are Grug.");
 	assert.match(body.messages[1]?.content ?? "", /I'll retry on my own in a few seconds/);
-	assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
+	// Thinking is off on the server; only the tag ban is ours.
+	assert.equal(body.chat_template_kwargs, undefined);
+	assert.deepEqual(body.logit_bias, [["<think>", false], ["</think>", false]]);
 
 	// Nothing usable, or only a repeat: the plain line.
 	replies.push("Try again in a sec.", "Brain provider overloaded, will try again soon.");
