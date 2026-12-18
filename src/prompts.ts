@@ -78,6 +78,11 @@ const PROMPT_METADATA = {
 		name: "Worker progress updates",
 		description: "How live background progress updates are phrased while a worker is running.",
 	},
+	status: {
+		filename: "status.md",
+		name: "Status line examples",
+		description: "A few rewrites in the bot's voice, for the small local model that writes the line shown when the main model fails. Each bot persona or model profile can supply its own.",
+	},
 } as const;
 
 export type PromptName = keyof typeof PROMPT_METADATA;
@@ -338,6 +343,13 @@ export const prompts: Record<PromptName, PromptSpec> = {
 		},
 		name: PROMPT_METADATA["worker-progress"].name,
 		description: PROMPT_METADATA["worker-progress"].description,
+	},
+	status: {
+		get file() {
+			return defaultResolver().file("status");
+		},
+		name: PROMPT_METADATA.status.name,
+		description: PROMPT_METADATA.status.description,
 	},
 };
 
