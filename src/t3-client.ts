@@ -246,6 +246,24 @@ async function refreshIfNeeded(t3Url: string, storeFile: string): Promise<string
 	return store.accessToken;
 }
 
+/** Build a T3 `t3_thread_launch` modelSelection from `"<instanceId>/<model>"` or a bare model id. */
+export function t3ModelSelection(model: string): Record<string, unknown> {
+	const slash = model.indexOf("/");
+	if (slash > 0) {
+		const instanceId = model.slice(0, slash);
+		const id = model.slice(slash + 1);
+		return {
+			instanceId,
+			model: id,
+			...(instanceId === "antigravity" ? { options: { thought_level: "high" } } : {}),
+			...(instanceId === "claudeAgent" ? { options: { effort: "high" } } : {}),
+		};
+	}
+	if (model.startsWith("gemini-")) return { instanceId: "antigravity", model, options: { thought_level: "high" } };
+	if (model.startsWith("claude")) return { instanceId: "claudeAgent", model, options: { effort: "high" } };
+	return { model };
+}
+
 /** Build a client from the stored pairing. */
 export async function pairedClient(t3Url: string, storeFile: string): Promise<T3Client> {
 	return new T3Client(t3Url, await refreshIfNeeded(t3Url, storeFile));

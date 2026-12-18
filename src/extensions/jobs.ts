@@ -10,7 +10,7 @@ import type { WorkerItem } from "../dashboard/types.ts";
 import { type Decided, type Decisions, messageGuidance, messageQuestions, pick, progressGuidance, progressQuestions, projectQuestion, readTurn, TURN_TAIL, turnGuidance, turnQuestions, yes } from "../decisions.ts";
 import { type PromptResolver, readPrompt } from "../prompts.ts";
 import { Routes } from "../routes.ts";
-import { pairedClient, T3Down } from "../t3-client.ts";
+import { pairedClient, T3Down, t3ModelSelection } from "../t3-client.ts";
 import { stamp } from "../time.ts";
 import { currentAsk, isEmoji, setReaction, WORKING } from "./reactions.ts";
 import { combineGuidance, readForWorkers } from "../worker-intent.ts";
@@ -705,7 +705,7 @@ export function createJobs(options: JobsOptions) {
 			...environmentArg(environmentId),
 			...(project === undefined ? { scratch: true } : { projectId: project.id, workspaceStrategy: workspace === "worktree" ? { type: "worktree", baseRef: request.base_ref ?? "main" } : { type: "root" } }),
 			message: `${JOB_NOTE}\n\n${request.brief}`,
-			modelSelection: modelSelection(model),
+			modelSelection: t3ModelSelection(model),
 			runtimeMode: "full-access",
 		});
 		return launched.threadId;
@@ -914,10 +914,6 @@ export function createJobs(options: JobsOptions) {
 		store.put(job);
 		await refreshCard(job);
 		await setAskReaction(job, REACTION.stopped!, context);
-	}
-
-	function modelSelection(model: string): Record<string, unknown> {
-		return { ...(model.startsWith("claude") ? { instanceId: "claudeAgent" } : {}), model, ...(model.startsWith("claude") ? { options: [{ id: "effort", value: "high" }] } : {}) };
 	}
 
 	const extension = defineExtension({
