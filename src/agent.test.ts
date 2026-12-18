@@ -158,6 +158,30 @@ test("NO_REPLY is not delivered", async () => {
 	await agent.harness.close(context);
 });
 
+test("a model error the harness retries isn't sent; only the answer is", async () => {
+	const { faux, models } = setup();
+	const busy = JSON.stringify({ error: { message: "This model is currently experiencing high demand.", code: 503, status: "Service Unavailable" } });
+	faux.setResponses([
+		fauxAssistantMessage([], { stopReason: "error", errorMessage: busy }),
+		fauxAssistantMessage("they're building cli tools with it"),
+	]);
+	const agent = await openAgent(
+		await openNodeSqliteStorage(join(dir, "retry.sqlite")),
+		{ config, models, notes: new Notes(join(dir, "notes-retry.md")), workers: await fakeWorkers() },
+		context,
+	);
+	try {
+		const conversation = await agent.conversationFor("test:dm", context);
+		const { sent, outbox } = inbox();
+		const delivery = await deliver(agent.harness, conversation.id, outbox, context);
+		await (await conversation.submit({ type: "input", content: "what are they building with it?" }, context)).wait(context);
+		await delivery.stop();
+		assert.deepEqual(sent, ["they're building cli tools with it"]);
+	} finally {
+		await agent.harness.close(context);
+	}
+});
+
 test("a follow-up fires after a restart and its reply is delivered", async () => {
 	const file = join(dir, "follow-up.sqlite");
 	const notes = new Notes(join(dir, "notes-3.md"));

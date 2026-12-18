@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { splitMessage } from "./channels/discord.ts";
-import { readAssistantReply, replyCollector } from "./delivery.ts";
+import { describeModelError, readAssistantReply, replyCollector } from "./delivery.ts";
 import { serviceNote } from "./dashboard/views.ts";
 import { nextOccurrence } from "./extensions/follow-ups.ts";
 import { Notes, notesView } from "./extensions/notes.ts";
@@ -94,6 +94,48 @@ test("a substantive answer alongside tools survives a short final or NO_REPLY", 
 	collector.take({ kind: "interim", text: answer });
 	const final = "The N4 fits six drives. The $135 buys the case only, so budget separately for the board, PSU, and disks.";
 	assert.equal(collector.take({ kind: "final", text: final, silent: false }), final);
+});
+
+test("a failed model request is held until the run ends, and anything after it replaces it", () => {
+	const collector = replyCollector();
+	// Retries that fail and then succeed say only the answer.
+	assert.equal(collector.take({ kind: "error", text: "(busy)" }), undefined);
+	assert.equal(collector.take({ kind: "error", text: "(busy)" }), undefined);
+	assert.equal(collector.take({ kind: "final", text: "here's the answer", silent: false }), "here's the answer");
+	assert.equal(collector.flush(), undefined);
+	// Out of retries: one error, once.
+	collector.take({ kind: "error", text: "(busy)" });
+	collector.take({ kind: "error", text: "(busy)" });
+	assert.equal(collector.flush(), "(busy)");
+	assert.equal(collector.flush(), undefined);
+	// What was said before a failure still goes out with it.
+	collector.take({ kind: "interim", text: "on it" });
+	collector.take({ kind: "error", text: "(busy)" });
+	assert.equal(collector.flush(), "on it\n\n(busy)");
+	// A retry that goes on to call tools drops the error.
+	collector.take({ kind: "error", text: "(busy)" });
+	collector.take({ kind: "interim", text: "checking" });
+	assert.equal(collector.flush(), "checking");
+});
+
+test("model errors read as one plain line, not the provider's JSON", () => {
+	const gemini = JSON.stringify({
+		error: {
+			message: JSON.stringify({ error: { code: 503, message: "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", status: "UNAVAILABLE" } }, null, 2),
+			code: 503,
+			status: "Service Unavailable",
+		},
+	});
+	assert.equal(describeModelError(gemini), "(the model's overloaded right now and couldn't answer. try again in a minute.)");
+	assert.equal(describeModelError("429 Too Many Requests"), "(the model's overloaded right now and couldn't answer. try again in a minute.)");
+	assert.equal(
+		describeModelError(JSON.stringify({ error: { code: 429, message: "You exceeded your current quota, please check your plan and billing details.", status: "RESOURCE_EXHAUSTED" } })),
+		"(something broke on my end: You exceeded your current quota, please check your plan and billing details.)",
+	);
+	assert.equal(describeModelError('400 {"error":{"message":"Invalid  tool\\nschema"}}'), "(something broke on my end: Invalid tool schema)");
+	assert.equal(describeModelError("socket hang up"), "(something broke on my end: socket hang up)");
+	assert.equal(describeModelError(undefined), "(something broke on my end: unknown error)");
+	assert.equal(describeModelError("x".repeat(500)).length, "(something broke on my end: )".length + 200);
 });
 
 test("recall ranks messages by matching terms, then recency", () => {
