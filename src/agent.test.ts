@@ -18,6 +18,7 @@ import { Reactions } from "./extensions/reactions.ts";
 import { type WorkerOptions, Workers } from "./extensions/workers.ts";
 import { museTranscript, parseMuseSession } from "./muse.ts";
 import { cleanupNotes, daySince } from "./notes-cleanup.ts";
+import type { StatusLines } from "./status-lines.ts";
 
 const context = BACKGROUND_CONTEXT;
 const config: Config = { ...defaults, provider: "faux", model: "faux-1", thinkingLevel: "off", timeZone: "America/Los_Angeles" };
@@ -158,25 +159,95 @@ test("NO_REPLY is not delivered", async () => {
 	await agent.harness.close(context);
 });
 
-test("a model error the harness retries isn't sent; only the answer is", async () => {
+/** An outbox that logs sends and status lines in order, and a status writer that says which attempt it's on. */
+function statusHarness() {
+	const events: string[] = [];
+	const outbox = {
+		async send(text: string) {
+			events.push(`send: ${text}`);
+		},
+		working() {},
+		async status(text: string | undefined) {
+			events.push(text === undefined ? "status down" : `status: ${text}`);
+		},
+	};
+	const statusLines: StatusLines = {
+		async write(failure, { retrying, earlier = [] }) {
+			return `${failure.kind}, ${retrying ? "retrying" : "gave up"} after ${earlier.length} said`;
+		},
+		async warm() {},
+	};
+	return { events, outbox, statusLines };
+}
+
+const busy = JSON.stringify({ error: { message: "This model is currently experiencing high demand.", code: 503, status: "Service Unavailable" } });
+
+test("a model error the harness retries shows a passing status line, then only the answer", async () => {
 	const { faux, models } = setup();
-	const busy = JSON.stringify({ error: { message: "This model is currently experiencing high demand.", code: 503, status: "Service Unavailable" } });
 	faux.setResponses([
 		fauxAssistantMessage([], { stopReason: "error", errorMessage: busy }),
 		fauxAssistantMessage("they're building cli tools with it"),
 	]);
+	const { events, outbox, statusLines } = statusHarness();
 	const agent = await openAgent(
 		await openNodeSqliteStorage(join(dir, "retry.sqlite")),
-		{ config, models, notes: new Notes(join(dir, "notes-retry.md")), workers: await fakeWorkers() },
+		{ config, models, notes: new Notes(join(dir, "notes-retry.md")), workers: await fakeWorkers(), retryDelayMs: 200, statusLines },
 		context,
 	);
 	try {
 		const conversation = await agent.conversationFor("test:dm", context);
-		const { sent, outbox } = inbox();
-		const delivery = await deliver(agent.harness, conversation.id, outbox, context);
+		const delivery = await deliver(agent.harness, conversation.id, outbox, context, { status: statusLines });
 		await (await conversation.submit({ type: "input", content: "what are they building with it?" }, context)).wait(context);
 		await delivery.stop();
-		assert.deepEqual(sent, ["they're building cli tools with it"]);
+		assert.deepEqual(events, ["status: busy, retrying after 0 said", "send: they're building cli tools with it", "status down"]);
+	} finally {
+		await agent.harness.close(context);
+	}
+});
+
+test("out of retries, each attempt replaces the status line and one final line goes out", async () => {
+	const { faux, models } = setup();
+	faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage([], { stopReason: "error", errorMessage: busy })));
+	const { events, outbox, statusLines } = statusHarness();
+	const agent = await openAgent(
+		await openNodeSqliteStorage(join(dir, "retry-out.sqlite")),
+		{ config, models, notes: new Notes(join(dir, "notes-retry-out.md")), workers: await fakeWorkers(), retryDelayMs: 100, statusLines },
+		context,
+	);
+	try {
+		const conversation = await agent.conversationFor("test:dm", context);
+		const delivery = await deliver(agent.harness, conversation.id, outbox, context, { status: statusLines });
+		await (await conversation.submit({ type: "input", content: "what are they building with it?" }, context)).wait(context).catch(() => undefined);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		await delivery.stop();
+		assert.deepEqual(events, [
+			"status: busy, retrying after 0 said",
+			"status: busy, retrying after 1 said",
+			"status: busy, retrying after 2 said",
+			"send: busy, gave up after 3 said",
+			"status down",
+		]);
+	} finally {
+		await agent.harness.close(context);
+	}
+});
+
+test("without a status writer or a status surface, a failed run still says one plain line", async () => {
+	const { faux, models } = setup();
+	faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage([], { stopReason: "error", errorMessage: busy })));
+	const agent = await openAgent(
+		await openNodeSqliteStorage(join(dir, "retry-plain.sqlite")),
+		{ config, models, notes: new Notes(join(dir, "notes-retry-plain.md")), workers: await fakeWorkers(), retryDelayMs: 100 },
+		context,
+	);
+	try {
+		const conversation = await agent.conversationFor("test:dm", context);
+		const { sent, outbox, until } = inbox();
+		const delivery = await deliver(agent.harness, conversation.id, outbox, context, { status: agent.statusLines });
+		await conversation.submit({ type: "input", content: "what are they building with it?" }, context);
+		await until(1);
+		await delivery.stop();
+		assert.deepEqual(sent, ["AI provider's overloaded, so I've stopped retrying. Send that again in a minute."]);
 	} finally {
 		await agent.harness.close(context);
 	}

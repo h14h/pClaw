@@ -186,6 +186,10 @@ async function start(): Promise<void> {
 	}
 	const breaker = new HostCircuitBreaker();
 	const agent = await openAgent(await openNodeSqliteStorage(paths.db), { config, models, notes, workers, breaker }, context);
+	if (config.statusUrl !== undefined) {
+		void agent.statusLines.warm();
+		console.log(`[pclaw] status lines from ${config.statusUrl}`);
+	}
 	// Include existing conversations with scheduled work before the next incoming message.
 	for (const address of Object.keys(await agent.addresses(context))) await agent.conversationFor(address, context);
 	const remoteGoogle = workers.provider === "antigravity" && agent.users.all().some((user) => user.sandbox?.type === "ssh");
