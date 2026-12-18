@@ -100,7 +100,7 @@ function cleanStatus(text: string): string {
 
 /** Enough of the voice guide for tone; a long one costs the small model seconds to read. */
 const VOICE_CHARS = 4_000;
-/** Candidates asked for at once; the first usable one that isn't a repeat wins. */
+/** Candidates per request (`n`: the server reads the prompt once); the first usable one that isn't a repeat wins. */
 const TRIES = 2;
 export const STATUS_TIMEOUT_MS = 4_000;
 
@@ -125,7 +125,8 @@ export function statusLines(options: {
 	fetchFn?: typeof fetch;
 }): StatusLines {
 	const { url, model = "lfm3", voice, breaker, timeoutMs = STATUS_TIMEOUT_MS, fetchFn = fetch } = options;
-	const ask = async (system: string, prompt: string, signal: AbortSignal): Promise<string> => {
+	/** `n` lines for one prompt. Thinking is off and its tags banned on the server, so only the line comes back. */
+	const ask = async (system: string, prompt: string, n: number, signal: AbortSignal): Promise<string[]> => {
 		const response = await fetchFn(`${url!.replace(/\/+$/, "")}/chat/completions`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -133,17 +134,15 @@ export function statusLines(options: {
 			body: JSON.stringify({
 				model,
 				messages: [...(system === "" ? [] : [{ role: "system", content: system }]), { role: "user", content: prompt }],
+				n,
 				max_tokens: 40,
 				temperature: 0.9,
 				stop: ["\n"],
-				// The server starts every answer with an empty think block (`--reasoning off`), but LFM3 still opens a new
-				// one about one time in six; banning the tags is what stops it.
-				logit_bias: [["<think>", false], ["</think>", false]],
 			}),
 		});
 		if (!response.ok) throw new Error(`status model answered ${response.status}`);
 		const body = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-		return cleanStatus(body.choices?.[0]?.message?.content ?? "");
+		return (body.choices ?? []).map((choice) => cleanStatus(choice.message?.content ?? ""));
 	};
 	return {
 		async write(failure, { retrying, earlier = [] }) {
@@ -159,7 +158,7 @@ ${last === undefined ? "" : `Your last line was "${last}". Don't repeat it.\n`}R
 			const signal = AbortSignal.timeout(timeoutMs);
 			try {
 				const system = (voice() ?? "").slice(0, VOICE_CHARS);
-				const candidates = await Promise.all(Array.from({ length: TRIES }, () => ask(system, prompt, signal)));
+				const candidates = await ask(system, prompt, TRIES, signal);
 				breaker?.recordSuccess(url);
 				const usable = candidates.filter((line) => usableStatus(line, failure, retrying) && !earlier.includes(line));
 				return finish(usable.find((line) => line !== plain) ?? usable[0] ?? plain);
@@ -176,7 +175,7 @@ ${last === undefined ? "" : `Your last line was "${last}". Don't repeat it.\n`}R
 		async warm() {
 			if (url === undefined) return;
 			try {
-				await ask((voice() ?? "").slice(0, VOICE_CHARS), "Reply with only: ok", AbortSignal.timeout(120_000));
+				await ask((voice() ?? "").slice(0, VOICE_CHARS), "Reply with only: ok", 1, AbortSignal.timeout(120_000));
 			} catch (error) {
 				console.warn(`[pclaw] couldn't warm the status model: ${error instanceof Error ? error.message : error}`);
 			}

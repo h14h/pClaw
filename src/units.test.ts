@@ -197,9 +197,10 @@ test("status lines come from the local model when they're usable, and the plain 
 	const replies: string[] = [];
 	const requests: unknown[] = [];
 	const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
-		requests.push(JSON.parse(String(init?.body)));
-		const content = replies.shift() ?? "";
-		return new Response(JSON.stringify({ choices: [{ message: { content } }] }));
+		const body = JSON.parse(String(init?.body)) as { n?: number };
+		requests.push(body);
+		const choices = Array.from({ length: body.n ?? 1 }, () => ({ message: { content: replies.shift() ?? "" } }));
+		return new Response(JSON.stringify({ choices }));
 	}) as typeof fetch;
 	const breaker = new HostCircuitBreaker();
 	const lines = statusLines({ url: "http://status.test:8091/v1", voice: () => "You are Grug.", breaker, fetchFn });
@@ -207,12 +208,14 @@ test("status lines come from the local model when they're usable, and the plain 
 
 	replies.push("Brain provider overloaded, will try again soon.", "Status: overloaded (5 words)");
 	assert.equal(await lines.write(busy, { retrying: true }), "Brain provider overloaded, will try again soon.");
-	const body = requests[0] as { messages: { role: string; content: string }[]; logit_bias: unknown; chat_template_kwargs?: unknown };
+	const body = requests[0] as { messages: { role: string; content: string }[]; n: number; logit_bias?: unknown; chat_template_kwargs?: unknown };
 	assert.equal(body.messages[0]?.content, "You are Grug.");
 	assert.match(body.messages[1]?.content ?? "", /I'll retry on my own in a few seconds/);
-	// Thinking is off on the server; only the tag ban is ours.
+	// Both candidates come from one request; thinking and its tags are the server's to turn off.
+	assert.equal(requests.length, 1);
+	assert.equal(body.n, 2);
 	assert.equal(body.chat_template_kwargs, undefined);
-	assert.deepEqual(body.logit_bias, [["<think>", false], ["</think>", false]]);
+	assert.equal(body.logit_bias, undefined);
 
 	// Nothing usable, or only a repeat: the plain line.
 	replies.push("Try again in a sec.", "Brain provider overloaded, will try again soon.");
