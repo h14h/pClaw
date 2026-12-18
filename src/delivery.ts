@@ -45,7 +45,12 @@ export type Reply =
 	/** Text written alongside tool calls, mid-run. */
 	| { kind: "interim"; text: string }
 	/** The run's answer; `text` is undefined when it's empty, and `silent` when the model chose NO_REPLY. */
-	| { kind: "final"; text?: string; silent: boolean };
+	| { kind: "final"; text?: string; silent: boolean }
+	/**
+	 * A model request that failed. The harness may retry it, writing a new entry for each attempt, so this is only said
+	 * if nothing follows it before the run ends.
+	 */
+	| { kind: "error"; text: string };
 
 export function readReply(entry: EntryRecord): Reply | undefined {
 	if (!AssistantEntry.is(entry)) return undefined;
@@ -55,9 +60,7 @@ export function readReply(entry: EntryRecord): Reply | undefined {
 
 export function readAssistantReply(message: AssistantMessage): Reply | undefined {
 	if (message.stopReason === "aborted") return undefined;
-	if (message.stopReason === "error") {
-		return { kind: "final", text: `(something broke on my end: ${message.errorMessage ?? "unknown error"})`, silent: false };
-	}
+	if (message.stopReason === "error") return { kind: "error", text: describeModelError(message.errorMessage) };
 	const text = message.content
 		.flatMap((part) => (part.type === "text" ? [part.text] : []))
 		.filter((text, index, texts) => index === 0 || text !== texts[index - 1])
@@ -68,20 +71,58 @@ export function readAssistantReply(message: AssistantMessage): Reply | undefined
 	return { kind: "final", ...(text === "" || silent ? {} : { text }), silent };
 }
 
+/** A provider turning requests away for load, which passes. Quota and billing limits don't, so they read as errors. */
+const BUSY = /overloaded|high demand|at capacity|server_busy|currently busy|rate.?limit|too many requests|service.?(?:is.?)?(?:temporarily.?)?unavailable|(?<![a-z0-9])(?:429|503|529)(?![a-z0-9])/i;
+const LIMIT = /quota|billing|usage limit|out of budget/i;
+
+/** A provider error as one plain line. Providers wrap JSON in JSON; the innermost message is the readable part. */
+export function describeModelError(raw: string | undefined): string {
+	if (raw !== undefined && BUSY.test(raw) && !LIMIT.test(raw)) return "(the model's overloaded right now and couldn't answer. try again in a minute.)";
+	let message = raw?.trim() ?? "";
+	for (let depth = 0; depth < 4; depth++) {
+		const inner = innerMessage(message);
+		if (inner === undefined) break;
+		message = inner.trim();
+	}
+	message = message.replace(/\s+/g, " ");
+	if (message.length > 200) message = `${message.slice(0, 199)}…`;
+	return `(something broke on my end: ${message === "" ? "unknown error" : message})`;
+}
+
+function innerMessage(text: string): string | undefined {
+	const start = text.indexOf("{");
+	if (start === -1) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(text.slice(start));
+		const error = typeof parsed === "object" && parsed !== null && "error" in parsed ? parsed.error : parsed;
+		if (typeof error === "string") return error;
+		if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string") return error.message;
+	} catch {}
+	return undefined;
+}
+
 /**
  * Collapses one run into one message. Models often say something before a tool call ("I'll check") and again after it
  * ("checking now"); only the answer goes out. Keep the longest interim if it's at least 100 characters and the final
  * is absent, silent, or less than half as long, appending a distinct final. Empty finals and runs ending at a tool call
- * still fall back to interim text (`delegate` ends the run as soon as the worker starts).
+ * still fall back to interim text (`delegate` ends the run as soon as the worker starts). A failed request is held
+ * too: anything after it (a retry's answer, another failed attempt) replaces it, and it goes out only on `flush`.
  */
 export function replyCollector() {
 	let interim: string[] = [];
+	let error: string | undefined;
 	const flush = (): string | undefined => {
-		const held = interim;
+		const held = error === undefined ? interim : [...interim, error];
 		interim = [];
+		error = undefined;
 		return held.length === 0 ? undefined : held.join("\n\n");
 	};
 	const take = (reply: Reply): string | undefined => {
+		if (reply.kind === "error") {
+			error = reply.text;
+			return undefined;
+		}
+		error = undefined;
 		if (reply.kind === "interim") {
 			if (reply.text !== "") interim.push(reply.text);
 			return undefined;
@@ -157,7 +198,7 @@ export async function deliver(
 		const user = lastUser;
 		queue = queue.then(async () => {
 			const reply = readReply(entry);
-			if (reply?.kind === "interim" && reply.text !== "") {
+			if ((reply?.kind === "interim" && reply.text !== "") || reply?.kind === "error") {
 				heldEntry = entry.id;
 				heldUser = user;
 			}
