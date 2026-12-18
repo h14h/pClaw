@@ -90,9 +90,9 @@ export function usableStatus(line: string, failure: ModelFailure, retrying: bool
 	return /\b(send|resend)\b/i.test(line);
 }
 
+/** The reply ends at its first newline (`stop`); what's left is a label or quotes the model sometimes adds. */
 function cleanStatus(text: string): string {
-	return (text.split("</think>").at(-1) ?? "")
-		.split("\n")[0]!
+	return text
 		.replace(/^\s*(status|note)\s*:\s*/i, "")
 		.replace(/^["'“”]+|["'“”]+$/g, "")
 		.trim();
@@ -136,8 +136,8 @@ export function statusLines(options: {
 				max_tokens: 40,
 				temperature: 0.9,
 				stop: ["\n"],
-				// A reasoning model: no thinking, and none started anyway.
-				chat_template_kwargs: { enable_thinking: false },
+				// The server starts every answer with an empty think block (`--reasoning off`), but LFM3 still opens a new
+				// one about one time in six; banning the tags is what stops it.
 				logit_bias: [["<think>", false], ["</think>", false]],
 			}),
 		});
