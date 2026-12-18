@@ -42,6 +42,7 @@ import { createPromptResolver, type PromptResolver } from "./prompts.ts";
 import { addressOf, ConversationInfo, Routes } from "./routes.ts";
 import { SandboxManager } from "./sandbox.ts";
 import { SearchIndex } from "./search-index.ts";
+import { t3ModelSelection } from "./t3-client.ts";
 import { stamp } from "./time.ts";
 import type { WorkerItem } from "./dashboard/types.ts";
 import { workerItems } from "./dashboard/views.ts";
@@ -487,6 +488,7 @@ export async function openAgent(
 				allowSend: config.t3AllowSend,
 				pollMs: Math.max(15, config.t3PollSeconds) * 1000,
 				timeZone: config.timeZone,
+				defaultModelSelection: t3ModelSelection(config.jobModel),
 			}),
 		);
 	} else {

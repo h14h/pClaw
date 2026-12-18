@@ -26,7 +26,7 @@ import type { WorkerItem } from "../dashboard/types.ts";
 import { MUSE, musePreamble, museServeArgs, museTranscript } from "../muse.ts";
 import { PAGE_SKILL, pagesEnv } from "../pages.ts";
 import { type LiveWorkerHandle, runMuseMsp, uuidv7, WorkerRunEndedError } from "../muse-msp.ts";
-import { pairedClient, runT3Turn } from "../t3-client.ts";
+import { pairedClient, runT3Turn, t3ModelSelection } from "../t3-client.ts";
 import { type PromptResolver, prompts } from "../prompts.ts";
 import type { WorkerSandbox } from "../sandbox.ts";
 import { formatWorkerProgress } from "../worker-progress.ts";
@@ -257,7 +257,7 @@ export async function runT3(options: WorkerOptions, job: Job, sessionId: string,
 				options.t3.projectId === undefined
 					? undefined
 					: { type: "worktree", baseRef: options.t3.baseRef ?? "main", branch: `pclaw/${sessionId.slice(0, 8)}` },
-			modelSelection: job.model === "" ? undefined : { model: job.model },
+			modelSelection: job.model === "" ? undefined : t3ModelSelection(job.model),
 			runtimeMode: "full-access",
 			timeoutMs: options.timeoutMs,
 			signal,

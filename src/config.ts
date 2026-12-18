@@ -293,7 +293,7 @@ export const defaults: Config = {
 	t3PollSeconds: 60,
 	jobPollSeconds: 15,
 	jobProgressSeconds: 45,
-	jobModel: "claude-opus-5-5",
+	jobModel: "antigravity/gemini-4-neon",
 	decisionHoldout: 0.2,
 };
 

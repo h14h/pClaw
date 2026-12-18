@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createToolSearchTool } from "@earendil-works/pi-durable/tool-search";
+import { defaults } from "./config.ts";
 import { t3Extension } from "./extensions/t3.ts";
-import { attentionEvents, authorizeUrl, codeChallenge, lastAssistantText, launchedThreadId, pairedClient, parseProjects, parseThreads, pickTools, runT3Turn, saveT3Store, T3Client } from "./t3-client.ts";
+import { attentionEvents, authorizeUrl, codeChallenge, lastAssistantText, launchedThreadId, pairedClient, parseProjects, parseThreads, pickTools, runT3Turn, saveT3Store, T3Client, t3ModelSelection } from "./t3-client.ts";
 
 /** A minimal fake of T3's Streamable-HTTP MCP endpoint: initialize, tools/list, tools/call. */
 async function fakeT3(threads: unknown) {
@@ -265,5 +266,50 @@ test("tool_search finds t3_start_pairing on natural pair and auth queries", asyn
 		const res = await searchTool.execute({ query }, api, context);
 		const loaded = (res.details as { loaded: string[] }).loaded;
 		assert.ok(loaded.includes("t3_start_pairing"), `expected t3_start_pairing for query ${JSON.stringify(query)}, got ${loaded.join(", ")}`);
+	}
+});
+
+test("default T3 job model selection uses antigravity + gemini-4-neon (high) and t3_launch_thread applies it by default", async (t) => {
+	assert.deepEqual(t3ModelSelection(defaults.jobModel), {
+		instanceId: "antigravity",
+		model: "gemini-4-neon",
+		options: { thought_level: "high" },
+	});
+	assert.deepEqual(t3ModelSelection("gemini-4-neon"), {
+		instanceId: "antigravity",
+		model: "gemini-4-neon",
+		options: { thought_level: "high" },
+	});
+	assert.deepEqual(t3ModelSelection("claude-opus-5-5"), {
+		instanceId: "claudeAgent",
+		model: "claude-opus-5-5",
+		options: { effort: "high" },
+	});
+	const fake = await fakeT3({ threads: [] });
+	const dir = mkdtempSync(join(tmpdir(), "pclaw-t3-launch-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const storeFile = join(dir, "t3.json");
+	saveT3Store(storeFile, { accessToken: "test-token" });
+	try {
+		const ext = t3Extension({
+			t3Url: fake.url,
+			storeFile,
+			redirectUri: "http://127.0.0.1:7421/t3/callback",
+			allowSend: true,
+			pollMs: 60_000,
+			timeZone: "UTC",
+			defaultModelSelection: t3ModelSelection(defaults.jobModel),
+		});
+		const launchTool = ext.tools?.find((tool) => tool.name === "t3_launch_thread");
+		assert.ok(launchTool !== undefined);
+		await launchTool.execute({ title: "check", scratch: true, message: "hi" } as never, {} as never, context);
+		const launch = fake.calls.find((call) => call.name === "t3_thread_launch");
+		assert.deepEqual((launch?.args as { modelSelection?: unknown })?.modelSelection, {
+			instanceId: "antigravity",
+			model: "gemini-4-neon",
+			options: { thought_level: "high" },
+		});
+	} finally {
+		await fake.close();
 	}
 });

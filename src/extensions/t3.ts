@@ -37,6 +37,7 @@ export type T3Options = {
 	allowSend: boolean;
 	pollMs: number;
 	timeZone: string;
+	defaultModelSelection?: Record<string, unknown>;
 };
 
 type Watch = { title?: string; signature?: string; projectId?: string };
@@ -371,7 +372,13 @@ export function t3Extension(options: T3Options) {
 					modelSelection: opt(unknown()),
 					attachments: opt(unknown()),
 				}, { open: true }),
-				execute: async (args) => mapped("Couldn't launch T3 thread", "threadLaunch", { ...args }),
+				execute: async (args) =>
+					mapped("Couldn't launch T3 thread", "threadLaunch", {
+						...(args.modelSelection === undefined && options.defaultModelSelection !== undefined
+							? { modelSelection: options.defaultModelSelection }
+							: {}),
+						...args,
+					}),
 			}),
 			defineTool({
 				name: "t3_thread_update",
