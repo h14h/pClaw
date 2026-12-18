@@ -254,6 +254,7 @@ export async function openAgent(
 		...(config.provider === "faux" || config.statusUrl === undefined ? {} : { url: config.statusUrl }),
 		...(config.statusModel === undefined ? {} : { model: config.statusModel }),
 		voice: () => promptResolver.read("voice"),
+		examples: () => promptResolver.read("status"),
 		breaker,
 	});
 	const t3Enabled = isT3Enabled(config);

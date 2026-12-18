@@ -9,7 +9,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai/providers/
 import { splitMessage, statusMessage } from "./channels/discord.ts";
 import { dissolvingStatus, readAssistantReply, replyCollector } from "./delivery.ts";
 import { HostCircuitBreaker } from "./circuit-breaker.ts";
-import { classifyModelError, describeModelError, statusLines, usableStatus } from "./status-lines.ts";
+import { classifyModelError, describeModelError, statusExamples, statusLines, usableStatus } from "./status-lines.ts";
 import { serviceNote } from "./dashboard/views.ts";
 import { nextOccurrence } from "./extensions/follow-ups.ts";
 import { Notes, notesView } from "./extensions/notes.ts";
@@ -181,6 +181,9 @@ test("a status line is used only when it means what the plain one does", () => {
 		"Sorry. My brain's jammed. Send it again in a minute.",
 		"Overload. Retry shortly. (5 words)",
 		"Status: I'll retry.",
+		"AI server overloaded. Retrying now. A few seconds. Done?",
+		"AI server too busy. Retrying now. A few seconds. |",
+		"my apologies — let me rephrase that: i'm still overloaded on my side, so i'll just handle this on my own in a sec.",
 		"My AI provider is still overloaded. I'll retry on my own in a few seconds, nothing for you to do. (but I already said that) — no, here's a fresh line:",
 	]) {
 		assert.ok(!usableStatus(line, busy, true), line);
@@ -189,41 +192,50 @@ test("a status line is used only when it means what the plain one does", () => {
 	assert.ok(usableStatus("the ai provider's still overloaded, so i've stopped retrying. just send that again in a minute.", busy, false));
 	assert.ok(!usableStatus("Overloaded again. Give it a minute. I'll retry when free.", busy, false));
 	assert.ok(!usableStatus("Still overloaded. Trying again in a sec.", busy, false));
+	assert.ok(!usableStatus("ai's provider's still overloaded, so i've stopped retrying—send it again in a minute.", busy, false));
 	assert.ok(usableStatus("My AI provider ran out of quota. Can't answer until fixed.", quota, false));
 	assert.ok(!usableStatus("Quota's out. Send it again in a minute.", quota, false));
 });
 
 test("status lines come from the local model when they're usable, and the plain line otherwise", async () => {
-	const replies: string[] = [];
+	/** Each request's candidates, in order; a missing one is empty (unusable). */
+	const batches: string[][] = [];
 	const requests: unknown[] = [];
 	const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
 		const body = JSON.parse(String(init?.body)) as { n?: number };
 		requests.push(body);
-		const choices = Array.from({ length: body.n ?? 1 }, () => ({ message: { content: replies.shift() ?? "" } }));
+		const batch = batches.shift() ?? [];
+		const choices = Array.from({ length: body.n ?? 1 }, (_, index) => ({ message: { content: batch[index] ?? "" } }));
 		return new Response(JSON.stringify({ choices }));
 	}) as typeof fetch;
 	const breaker = new HostCircuitBreaker();
 	const lines = statusLines({ url: "http://status.test:8091/v1", voice: () => "You are Grug.", breaker, fetchFn });
 	const busy = { kind: "busy" as const, detail: "high demand" };
 
-	replies.push("Brain provider overloaded, will try again soon.", "Status: overloaded (5 words)");
+	// Of the usable candidates, the one furthest from the plain line wins: the near-copy loses to the rewrite.
+	batches.push(["AI provider's overloaded. I'll retry on my own in a few seconds.", "Brain provider overloaded, will try again soon.", "Status: overloaded (5 words)"]);
 	assert.equal(await lines.write(busy, { retrying: true }), "Brain provider overloaded, will try again soon.");
 	const body = requests[0] as { messages: { role: string; content: string }[]; n: number; logit_bias?: unknown; chat_template_kwargs?: unknown };
 	assert.equal(body.messages[0]?.content, "You are Grug.");
 	assert.match(body.messages[1]?.content ?? "", /I'll retry on my own in a few seconds/);
-	// Both candidates come from one request; thinking and its tags are the server's to turn off.
+	// All candidates come from one request; thinking and its tags are the server's to turn off.
 	assert.equal(requests.length, 1);
-	assert.equal(body.n, 2);
+	assert.equal(body.n, 4);
 	assert.equal(body.chat_template_kwargs, undefined);
 	assert.equal(body.logit_bias, undefined);
 
-	// Nothing usable, or only a repeat: the plain line.
-	replies.push("Try again in a sec.", "Brain provider overloaded, will try again soon.");
-	assert.equal(await lines.write(busy, { retrying: true, earlier: ["Brain provider overloaded, will try again soon."] }), "AI provider's still overloaded. I'll retry on my own in a few seconds.");
+	// The next line starts from a different plain line, and one that echoes the last line is a repeat.
+	const earlier = ["Brain provider overloaded, will try again soon."];
+	batches.push(["Try again in a sec.", "Brain provider still overloaded, will try again soon."]);
+	assert.equal(await lines.write(busy, { retrying: true, earlier }), "Still overloaded. I'm trying again shortly.");
+	assert.match(JSON.stringify(requests.at(-1)), /Still overloaded\. I'm trying again shortly/);
 	assert.match(JSON.stringify(requests.at(-1)), /Your last line was/);
+	batches.push(["Still swamped. Giving it another shot."]);
+	assert.equal(await lines.write(busy, { retrying: true, earlier: [...earlier, "x"] }), "Still swamped. Giving it another shot.");
+	assert.match(JSON.stringify(requests.at(-1)), /The provider is still swamped/);
 
 	// A final line keeps the provider's words for errors that aren't load.
-	replies.push("Something broke on my end. Send that again in a minute.", "");
+	batches.push(["Something broke on my end. Send that again in a minute."]);
 	assert.equal(
 		await lines.write({ kind: "other", detail: "Invalid tool schema" }, { retrying: false }),
 		"Something broke on my end. Send that again in a minute. (Invalid tool schema)",
@@ -233,9 +245,41 @@ test("status lines come from the local model when they're usable, and the plain 
 	const down = statusLines({ url: "http://status.test:8091/v1", voice: () => undefined, breaker, fetchFn: (async () => { throw new TypeError("fetch failed"); }) as typeof fetch });
 	assert.equal(await down.write(busy, { retrying: false }), "AI provider's overloaded, so I've stopped retrying. Send that again in a minute.");
 	assert.ok(breaker.isOpen("http://status.test:8091/v1"));
-	// Unconfigured: plain lines.
-	assert.equal(await statusLines({ voice: () => undefined }).write(busy, { retrying: true }), "AI provider's overloaded. I'll retry on my own in a few seconds.");
+	// Unconfigured: plain lines, still varied.
+	const plain = statusLines({ voice: () => undefined });
+	assert.equal(await plain.write(busy, { retrying: true }), "AI provider's overloaded. I'll retry on my own in a few seconds.");
+	assert.equal(await plain.write(busy, { retrying: true, earlier: ["a"] }), "Still overloaded. I'm trying again shortly.");
+	assert.equal(await plain.write(busy, { retrying: false, earlier: ["a"] }), "AI provider's still overloaded, so I've stopped retrying. Send that again in a minute.");
 });
+
+test("a bot's status.md examples go to the small model as rewrites it already made", async () => {
+	const file = `# Status line examples
+
+Some prose about the file, which isn't an example.
+
+The deploy failed because the disk is full.
+→ Deploy dead. Disk full.
+
+Your package is delayed.
+-> Package late.
+`;
+	assert.deepEqual(statusExamples(file), [
+		["The deploy failed because the disk is full.", "Deploy dead. Disk full."],
+		["Your package is delayed.", "Package late."],
+	]);
+	assert.deepEqual(statusExamples(undefined), []);
+	let sent: { role: string; content: string }[] = [];
+	const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+		sent = (JSON.parse(String(init?.body)) as { messages: typeof sent }).messages;
+		return new Response(JSON.stringify({ choices: [{ message: { content: "Brain busy. Retrying soon." } }] }));
+	}) as typeof fetch;
+	const lines = statusLines({ url: "http://status.test:8091/v1", voice: () => "You are Grug.", examples: () => file, fetchFn });
+	assert.equal(await lines.write({ kind: "busy", detail: "" }, { retrying: true }), "Brain busy. Retrying soon.");
+	assert.deepEqual(sent.map((message) => message.role), ["system", "user", "assistant", "user", "assistant", "user"]);
+	assert.equal(sent[2]?.content, "Deploy dead. Disk full.");
+	assert.match(sent[5]?.content ?? "", /AI provider's overloaded/);
+});
+
 
 test("recall ranks messages by matching terms, then recency", () => {
 	const messages = [
