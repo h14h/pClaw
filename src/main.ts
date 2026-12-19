@@ -22,6 +22,7 @@ import { Notes } from "./extensions/notes.ts";
 import { workerOptions } from "./extensions/workers.ts";
 import { MUSE } from "./muse.ts";
 import { startPagesServer } from "./pages-server.ts";
+import { hasDedicatedAgyLogin } from "./sandbox.ts";
 import { listProfiles, loadProfile, registerProfiles } from "./profiles.ts";
 import { useProfile } from "./prompts.ts";
 import { chooseService, serviceReady, services } from "./search.ts";
@@ -192,8 +193,13 @@ async function start(): Promise<void> {
 	}
 	// Include existing conversations with scheduled work before the next incoming message.
 	for (const address of Object.keys(await agent.addresses(context))) await agent.conversationFor(address, context);
-	const remoteGoogle = workers.provider === "antigravity" && agent.users.all().some((user) => user.sandbox?.type === "ssh");
-	console.log(`[pclaw] worker ${workers.provider}/${workers.model}${remoteGoogle ? " (Google API for SSH workers)" : ""}`);
+	const remoteSsh = workers.provider === "antigravity" && agent.users.all().some((user) => user.sandbox?.type === "ssh");
+	const sshNote = remoteSsh
+		? hasDedicatedAgyLogin()
+			? " (Antigravity CLI via VM bridge for SSH workers)"
+			: " (Google API fallback for SSH workers — sign in with scripts/trial-agy.sh login --no-browser to use Antigravity CLI)"
+		: "";
+	console.log(`[pclaw] worker ${workers.provider}/${workers.model}${sshNote}`);
 	const backfill = await agent.searchIndex.backfillAll(agent.harness, context, agent.users);
 	const idxStats = agent.searchIndex.stats();
 	console.log(

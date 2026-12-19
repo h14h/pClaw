@@ -27,7 +27,7 @@ Both hosts read [the shared selection](../profiles/active.json). Store the Gemin
 
 Pinchy runs local Neon workers using the dedicated Antigravity login described above. The launcher mounts the worker directory, read-only inbox and configured skills. The terminal keeps its network restrictions. The trial and Pinchy share the dedicated Pro login and its quota.
 
-Grug runs Neon through the paid Gemini API on the bot host. Each person's shell and file tools use their own VM. Search and page reads use the configured search services. The API balance covers Grug's worker calls as well as chat and decisions for both bots. Check billing in AI Studio. The service does not enforce a separate budget.
+Grug runs Neon through the dedicated Antigravity CLI login on `grug-host` (`scripts/trial-agy.sh login --no-browser`) when signed in, bridging `bash`, `read_page`, `search`, and `view_image` over a per-run Unix socket MCP server to each person's isolated SSH VM while denying local shell/file tools inside the container. If the dedicated Antigravity login is not present on `grug-host`, SSH workers fall back to the paid Gemini API. Keep all credentials off user VMs.
 
 ## Live worker controls
 

@@ -24,8 +24,8 @@ type Event = {
 function describe(step: Step) {
 	const args = step.tool_info?.parameters ?? {};
 	const name = step.tool_name ?? step.tool_info?.name ?? "tool";
-	if (name === "call_mcp_tool" && args.ServerName === "pclaw" && args.ToolName === "read_page") {
-		return { name: "read_page", args: args.Arguments ?? {} };
+	if (name === "call_mcp_tool" && args.ServerName === "pclaw" && typeof args.ToolName === "string") {
+		return { name: args.ToolName, args: (args.Arguments as Record<string, unknown>) ?? {} };
 	}
 	const { Query, CommandLine, TargetFile, AbsolutePath, ...rest } = args;
 	return { name, args: { ...rest, query: Query ?? rest.query, command: CommandLine ?? rest.command, path: TargetFile ?? AbsolutePath ?? rest.path } };
@@ -46,13 +46,15 @@ function toolErrorMessage(raw: string): string {
  * inference after the current tool finishes, then continue the same conversation. */
 export function antigravityTurn(turn: NeonTurn, options: {
 	command: string; model: string; cwd: string; env: NodeJS.ProcessEnv; sessionDir: string; sessionId: string; preamble: string;
+	permissions?: { allow: string[]; deny?: string[] };
 }): Promise<WorkerResult> {
 	const { signal, redirect, log } = turn;
 	const file = join(options.sessionDir, `agy_${options.sessionId}.txt`);
 	const previous = existsSync(file) ? readFileSync(file, "utf8").trim() : undefined;
+	const permissions = options.permissions ?? { allow: ["mcp(pclaw/read_page)"] };
 	const args = [
 		"--model", options.model, "--input-format", "stream-json", "--output-format", "stream-json",
-		"--settings", JSON.stringify({ permissions: { allow: ["mcp(pclaw/read_page)"] } }),
+		"--settings", JSON.stringify({ permissions }),
 		"--disable-slash-commands", ...(previous ? ["--conversation", previous] : []),
 	];
 	const content = `${previous ? "" : options.preamble}Message from pclaw:\n\n${turn.message}`;

@@ -172,3 +172,61 @@ echo "probe-output"
 	assert.deepEqual(await run("follow-up"), { ok: true, output: "second done" });
 	assert.match(requests[1]!, /private task.*first done.*follow-up/);
 });
+
+test("SSH Antigravity bridges bash and view_image to the user's VM over a per-run MCP socket while denying local tools", async (t) => {
+	const { createSshSandbox } = await import("./sandbox.ts");
+	const dir = scratch(t);
+	const sshCommand = join(dir, "ssh");
+	writeFileSync(sshCommand, `#!/bin/sh
+set -eu
+echo "$@" > "${dir}/ssh-args"
+cat > "${dir}/ssh-cmd"
+echo "vm-hello-42"
+`, { mode: 0o700 });
+	const fakeAgy = join(dir, "fake-agy");
+	writeFileSync(fakeAgy, `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(dir, "agy-args"))}, JSON.stringify(process.argv.slice(2)));
+const sock = process.env.PCLAW_AGY_VM_SOCK;
+if (!sock) process.exit(2);
+const messages = [
+	{ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+	{ jsonrpc: "2.0", id: 2, method: "tools/list" },
+	{ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "bash", arguments: { command: "uname -n" } } },
+];
+const res = spawnSync(process.execPath, [${JSON.stringify(join(process.cwd(), "src/agy-vm-mcp.ts"))}], {
+	env: { ...process.env, PCLAW_VM_SOCK: sock },
+	input: messages.map((m) => JSON.stringify(m)).join("\\n") + "\\n",
+	encoding: "utf8",
+});
+if (res.status !== 0) { console.error(res.stderr); process.exit(3); }
+const replies = res.stdout.trim().split("\\n").map((l) => JSON.parse(l));
+const toolNames = replies[1].result.tools.map((tool) => tool.name);
+const bashOut = replies[2].result.content[0].text.trim();
+console.log(JSON.stringify({ event: "init", conversation_id: "vm-conv-1" }));
+console.log(JSON.stringify({ event: "step_update", step_update: { step_type: "tool", step_index: 1, state: "DONE", tool_name: "call_mcp_tool", tool_info: { parameters: { ServerName: "pclaw", ToolName: "bash", Arguments: { command: "uname -n" } }, output: bashOut } } }));
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", conversation_id: "vm-conv-1", response: toolNames.join(",") + " :: " + bashOut } }));
+`, { mode: 0o700 });
+	const sandbox = createSshSandbox({ host: "grug-max", sshCommand, cleanupCommand: "" });
+	const worker = workerOptions({ ...defaults, ...trial, workerThinkingLevel: "high", workerQuickThinkingLevel: "medium" },
+		{ work: dir, workerSessions: dir });
+	prepareWorkspace(worker);
+	worker.agyCommand = fakeAgy;
+	const out = await sandbox.runWorker({
+		sessionId: "vm-sess", sessionDir: dir, message: "check vm", thinking: "medium",
+		job: { provider: "antigravity", model: "gemini-4-neon" }, timeoutMs: 10_000, workerOptions: worker,
+	});
+	assert.equal(out.ok, true);
+	assert.match(out.output, /bash,view_image,search,read_page :: Exit 0\nvm-hello-42/);
+	assert.equal(readFileSync(join(dir, "ssh-cmd"), "utf8"), "uname -n\n");
+	assert.match(readFileSync(join(dir, "ssh-args"), "utf8"), /grug-max/);
+	const agyArgs = JSON.parse(readFileSync(join(dir, "agy-args"), "utf8")) as string[];
+	const settingsIdx = agyArgs.indexOf("--settings");
+	const settings = JSON.parse(agyArgs[settingsIdx + 1]!) as { permissions: { allow: string[]; deny: string[] } };
+	assert.deepEqual(settings.permissions.allow, ["mcp(pclaw/*)"]);
+	assert.deepEqual(settings.permissions.deny, ["command(*)", "read_file(*)", "write_file(*)"]);
+	const transcript = readFileSync(join(dir, "neon_vm-sess.jsonl"), "utf8");
+	assert.match(transcript, /"name":"bash"/);
+	assert.equal(readFileSync(join(dir, "agy_vm-sess.txt"), "utf8"), "vm-conv-1");
+});

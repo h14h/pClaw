@@ -16,14 +16,33 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { antigravityTurn } from "./antigravity.ts";
+import { startVmMcpBridge } from "./agy-vm-mcp.ts";
 import type { Config, UserSandboxConfig } from "./config.ts";
 import { isPagesEnabled } from "./config.ts";
 import { runLocalWorker, type WorkerOptions, type WorkerResult } from "./extensions/workers.ts";
 import { MUSE, musePreamble, museTranscript } from "./muse.ts";
 import { type LiveWorkerHandle, PCLAW_PWD_PREFIX, runMuseMsp } from "./muse-msp.ts";
+import { runNeon } from "./neon.ts";
 import { runRemoteGemini } from "./remote-gemini.ts";
 import { SLUG } from "./pages.ts";
 import type { ResolvedUser, UserRegistry } from "./users.ts";
+
+const TRIAL_AGY_TOKEN = join(homedir(), ".local/state/pclaw-gemini-trial/agy/.gemini/antigravity-cli/antigravity-oauth-token-unified");
+
+export function hasDedicatedAgyLogin(home = homedir()): boolean {
+	return existsSync(join(home, ".local/state/pclaw-gemini-trial/agy/.gemini/antigravity-cli/antigravity-oauth-token-unified"));
+}
+
+function shouldUseSshAgy(agyCommand: string | undefined, sessionDir: string, sessionId: string): agyCommand is string {
+	if (!agyCommand) return false;
+	const hasLegacyApiSession = existsSync(join(sessionDir, `google_${sessionId}.json`)) && !existsSync(join(sessionDir, `agy_${sessionId}.txt`));
+	if (hasLegacyApiSession) return false;
+	if (agyCommand.endsWith("/scripts/trial-agy.sh") || agyCommand === "scripts/trial-agy.sh") {
+		return existsSync(TRIAL_AGY_TOKEN);
+	}
+	return true;
+}
 
 const REPORT_LIMIT = 12_000;
 const DEFAULT_SSH_WORK_DIR = "~/work";
@@ -476,23 +495,57 @@ export function createSshSandbox(options: SshSandboxOptions): WorkerSandbox {
 		async runWorker(req) {
 			if (req.job.provider === "antigravity") {
 				mkdirSync(req.sessionDir, { recursive: true, mode: 0o700 });
+				const shell = (command: string, signal: AbortSignal) => new Promise<string>((resolveCommand, reject) => {
+					const script = `export PATH="$HOME/.local/bin:$PATH"; cd ${remotePathExpr(workDir)} && exec bash -s`;
+					const child = spawnFn(sshCommand, [...SSH_BASE_ARGS, host, script], {
+						stdio: ["pipe", "pipe", "pipe"], env: sshEnv(), signal,
+					});
+					let output = "";
+					const append = (data: Buffer) => { if (output.length < 16000) output += data.toString(); };
+					child.stdout.on("data", append);
+					child.stderr.on("data", append);
+					child.on("error", reject);
+					child.on("close", (code) => resolveCommand(`Exit ${code}\n${output}`));
+					child.stdin.on("error", reject).end(command + "\n");
+				});
+				const getFile = this.getFile.bind(this);
 				try {
+					if (shouldUseSshAgy(req.workerOptions.agyCommand, req.sessionDir, req.sessionId)) {
+						const agyCommand = req.workerOptions.agyCommand;
+						const pageNote = allowPages
+							? `For pages, read ${siteDir}/skills/page/SKILL.md via the pclaw MCP bash tool (cat ${siteDir}/skills/page/SKILL.md) first and use the \`page\` CLI via pclaw MCP bash.`
+							: "Page publishing is disabled.";
+						const preamble = [
+							readFileSync(req.workerOptions.promptFile, "utf8"),
+							"Your local container filesystem is empty and local shell/file tools (`run_command`, `read_file`, `write_file`) are disabled. For ALL workspace files, scripts, `page`, and `agent-browser` commands in this person's VM (~/work), call the `pclaw` MCP tools directly (do not try to read local schema files first): `bash` (`{command}`), `view_image` (`{path}`), `read_page` (`{url, find?, offset?}`), and `search` (`{query, max_results?}`) — plus built-in `search_web`.",
+							pageNote,
+						].join("\n") + "\n\n";
+						const result = await runNeon(
+							{ sessionDir: req.sessionDir, sessionId: req.sessionId, message: req.message, signal: req.signal, onHandle: req.onHandle, timeoutMs: req.timeoutMs },
+							async (turn) => {
+								const bridge = await startVmMcpBridge({ shell, getFile, signal: turn.signal });
+								try {
+									return await antigravityTurn(turn, {
+										command: agyCommand,
+										model: `${req.job.model}-${req.thinking}`,
+										cwd: req.sessionDir,
+										sessionDir: req.sessionDir,
+										sessionId: req.sessionId,
+										preamble,
+										permissions: { allow: ["mcp(pclaw/*)"], deny: ["command(*)", "read_file(*)", "write_file(*)"] },
+										env: { HOME: process.env.HOME, PATH: process.env.PATH, PCLAW_AGY_VM_SOCK: bridge.socketPath },
+									});
+								} finally {
+									await bridge.close();
+								}
+							},
+						);
+						return { ...result, output: clip(result.output) };
+					}
 					const result = await runRemoteGemini(req, {
-						getFile: this.getFile.bind(this),
+						getFile,
 						...(allowPages ? { pageSkill: siteDir + "/skills/page/SKILL.md" } : {}),
-						shell: (command, signal) => new Promise<string>((resolveCommand, reject) => {
-							const script = `export PATH="$HOME/.local/bin:$PATH"; cd ${remotePathExpr(workDir)} && exec bash -s`;
-							const child = spawnFn(sshCommand, [...SSH_BASE_ARGS, host, script], {
-								stdio: ["pipe", "pipe", "pipe"], env: sshEnv(), signal,
-							});
-							let output = "";
-							const append = (data: Buffer) => { if (output.length < 16000) output += data.toString(); };
-							child.stdout.on("data", append);
-							child.stderr.on("data", append);
-							child.on("error", reject);
-							child.on("close", (code) => resolveCommand(`Exit ${code}\n${output}`));
-							child.stdin.on("error", reject).end(command + "\n");
-						}),
+						shell,
 					});
 					return { ...result, output: clip(result.output) };
 				} finally {
