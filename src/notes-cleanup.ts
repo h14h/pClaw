@@ -153,7 +153,7 @@ export async function daySince(
 
 /** One cleanup of the notes file. */
 export async function cleanupNotes(
-	options: { models: Models; config: Pick<Config, "provider" | "model">; notes: Notes; archive: string; prompts?: PromptResolver },
+	options: { models: Models; config: Pick<Config, "provider" | "model" | "backgroundModel">; notes: Notes; archive: string; prompts?: PromptResolver },
 	day: Day,
 	today: string,
 	signal?: AbortSignal,
@@ -161,7 +161,7 @@ export async function cleanupNotes(
 	const { models, config, notes } = options;
 	const { input, lines } = cleanupInput(notes.read(), day, today);
 	if (lines.length === 0) return { changes: [] };
-	const model = models.getModel(config.provider, config.model);
+	const model = (config.backgroundModel ? models.getModel(config.provider, config.backgroundModel) : undefined) ?? models.getModel(config.provider, config.model);
 	if (model === undefined) throw new Error(`notes cleanup: unknown model ${config.provider}/${config.model}`);
 	const reply = await models.completeSimple(
 		model,

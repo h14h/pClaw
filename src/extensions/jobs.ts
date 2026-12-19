@@ -450,7 +450,7 @@ export function createJobs(options: JobsOptions) {
 	/** One line on the card and a state, from the front model. A failure here only costs a plainer card. */
 	async function summarize(job: Job, message: string): Promise<{ line: string; state?: JobState }> {
 		try {
-			const model = models.getModel(config.provider, config.model);
+			const model = (config.backgroundModel ? models.getModel(config.provider, config.backgroundModel) : undefined) ?? models.getModel(config.provider, config.model);
 			if (model === undefined) throw new Error(`unknown model ${config.provider}/${config.model}`);
 			const reply = await models.completeSimple(
 				model,
@@ -541,7 +541,7 @@ export function createJobs(options: JobsOptions) {
 	/** Ask the front model what it would say about new activity, if anything. */
 	async function progressUpdate(job: Job, activity: string, hint: string | undefined): Promise<{ status?: string; message?: string }> {
 		try {
-			const model = models.getModel(config.provider, config.model);
+			const model = (config.backgroundModel ? models.getModel(config.provider, config.backgroundModel) : undefined) ?? models.getModel(config.provider, config.model);
 			if (model === undefined) throw new Error(`unknown model ${config.provider}/${config.model}`);
 			const minutes = job.lastNoteAt === undefined ? undefined : Math.round((Date.now() - job.lastNoteAt) / 60_000);
 			const quiet =

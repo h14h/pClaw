@@ -128,13 +128,13 @@ export function parseEpisodeResponse(reply: string): DistilledEpisode {
 /** Distill an ended session transcript into a terse episode summary using the front model at low reasoning. */
 export async function distillEpisode(options: {
 	models: Models;
-	config: Pick<Config, "provider" | "model">;
+	config: Pick<Config, "provider" | "model" | "backgroundModel">;
 	transcript: string;
 	prompts?: PromptResolver;
 	systemPrompt?: string;
 	signal?: AbortSignal;
 }): Promise<DistilledEpisode> {
-	const model = options.models.getModel(options.config.provider, options.config.model);
+	const model = (options.config.backgroundModel ? options.models.getModel(options.config.provider, options.config.backgroundModel) : undefined) ?? options.models.getModel(options.config.provider, options.config.model);
 	if (model === undefined) throw new Error(`episode distill: unknown model ${options.config.provider}/${options.config.model}`);
 	const systemPrompt = options.systemPrompt ?? options.prompts?.read("episode") ?? readPrompt("episode");
 	const reply = await options.models.completeSimple(

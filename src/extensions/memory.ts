@@ -91,13 +91,13 @@ export function parseChanges(reply: string): { add: string[]; remove: string[] }
 /** One memory pass over a stretch of conversation: what to add to the notes and what to remove. `pnpm evals:memory` runs this too. */
 export async function reviewNotes(
 	models: Models,
-	config: Pick<Config, "provider" | "model">,
+	config: Pick<Config, "provider" | "model" | "backgroundModel">,
 	current: string,
 	lines: string[],
 	signal?: AbortSignal,
 	systemPrompt?: string,
 ): Promise<{ add: string[]; remove: string[] }> {
-	const model = models.getModel(config.provider, config.model);
+	const model = (config.backgroundModel ? models.getModel(config.provider, config.backgroundModel) : undefined) ?? models.getModel(config.provider, config.model);
 	if (model === undefined) throw new Error(`memory pass: unknown model ${config.provider}/${config.model}`);
 	const input = `Current notes:\n\n${current.trim() || "(none yet)"}\n\nConversation since the last pass:\n\n${lines.join("\n\n")}`;
 	const reply = await models.completeSimple(
@@ -163,7 +163,7 @@ export async function flushMemory(
 	options: {
 		notes: Notes | NotesResolver;
 		models: Models;
-		config: Pick<Config, "provider" | "model">;
+		config: Pick<Config, "provider" | "model" | "backgroundModel">;
 		prompts?: PromptResolver;
 		now?: () => number;
 	},

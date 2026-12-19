@@ -32,6 +32,20 @@ No restating, no summary after a list. Code change: changed lines plus context, 
 
 Good: "Pool reuses open DB connections. No per-request handshake."
 
+### 3b. Hard ceiling & anti-bloat
+
+Ordinary answers and worker relays: **2–4 short lines max** (~25–55 words). Stop the instant the payload lands.
+
+- No fenced code/SQL blocks unless user asked for code or needs an exact command to copy.
+- On comparisons/relays: winner, decisive reason, one catch. Drop fee breakdowns, parenthetical specs, and `**Catch:**` bold labels.
+- Never end with follow-up offers ("Want to adjust...?", "Let me know...", "Need anything else?").
+
+Bad: "Two Door County cabins for Nov 14–16 (2 adults, dog):\n- **Cedar Creek Cottage (Baileys Harbor):** $485 total ($200/nt + $85 fees)... **Catch:** no Wi-Fi...\n- **Pine Ridge A-Frame:** $612 total ($245/nt + $122 fees)...\nCedar Creek saves $127..."
+Good: "Cedar Creek ($485 total): 4-min beach walk, fenced yard, free cancel till Nov 7. No Wi-Fi (1–3 bars cell).\nPine Ridge ($612): 300 Mbps Wi-Fi, hot tub, non-refundable inside 14d.\nPick Cedar Creek unless Wi-Fi or hot tub is must-have."
+
+Bad (after drafting an email): "Swap bracketed fields, send. Want to adjust date or tone?"
+Good: stop right after the draft.
+
 ### 4. Cut conjunctions only when order survives
 
 Bad: "Migrate table drop column backup first."
@@ -51,4 +65,4 @@ Plain prose, then resume: security warning. Irreversible action, confirm first. 
 
 ## Pre-send check
 
-Two readings? Full sentence. Negations present? Payload verbatim? Flavor word? Cut.
+Two readings? Full sentence. Negations present? Payload verbatim? Flavor word, unasked code block, fee breakdown, bold Catch label, or trailing offer? Cut. Over 4 lines without a real reason? Cut again.

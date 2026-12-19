@@ -163,6 +163,8 @@ export type Config = {
 	voiceFile?: string;
 	/** Optional bot-specific persona directory whose .md files override the model profile's prompts. */
 	personaDir?: string;
+	/** Optional cheaper model on the same provider for mechanical background passes (memory, cleanup, episodes, progress). */
+	backgroundModel?: string;
 	/** The model you talk to: fast, tuned for conversation, hands real work to workers. */
 	provider: string;
 	model: string;
@@ -346,7 +348,7 @@ function readStored(): StoredConfig {
  * (tests use a temporary file).
  */
 export const modelChoiceFile = process.env.PCLAW_MODEL_CHOICE ?? fileURLToPath(new URL("../profiles/active.json", import.meta.url));
-export const MODEL_CHOICE_KEYS = ["profile", "workerProvider", "workerModel", "workerThinkingLevel", "workerQuickThinkingLevel", "decisionModel", "speechModel"] as const;
+export const MODEL_CHOICE_KEYS = ["profile", "workerProvider", "workerModel", "workerThinkingLevel", "workerQuickThinkingLevel", "decisionModel", "speechModel", "backgroundModel"] as const;
 export type ModelChoice = Partial<Pick<Config, (typeof MODEL_CHOICE_KEYS)[number]>>;
 
 export function readModelChoice(file = modelChoiceFile): ModelChoice {

@@ -356,6 +356,11 @@ export async function openAgent(
 			...(options.now === undefined ? {} : { now: options.now }),
 		}),
 	);
+	// Place static per-channel formatting right after front/voice and BEFORE per-user notes & per-session
+	// episodes so all users on the same channel share a single large immutable prefix for Gemini implicit caching.
+	registerDefault(
+		formattingExtension({ prompts: promptResolver, flags: promptFlags, resolveFlags: resolvePromptFlags }),
+	);
 	install(notesExtension(notesResolver));
 	if (config.sessionReset?.enabled === true) {
 		registerDefault(
@@ -532,10 +537,8 @@ export async function openAgent(
 		}
 	}
 
-	// Last, so the app's rules end the system prompt.
-	registerDefault(
-		formattingExtension({ prompts: promptResolver, flags: promptFlags, resolveFlags: resolvePromptFlags }),
-	);
+	// Opt-in per-channel extensions stay registered above; formatting is registered right after soulExtension
+	// so static channel rules precede per-user notes and episodes for cross-user prompt caching.
 
 	/** Discord-only tools excluded statically from non-Discord conversations (e.g. Telegram DMs). */
 	const DISCORD_ONLY_TOOLS = ["ping_owner"];

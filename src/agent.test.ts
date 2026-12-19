@@ -520,7 +520,7 @@ case "$last" in *restarted*) echo "resumed and finished";; *) sleep 30; echo "fi
 	}
 });
 
-test("the formatting guide follows the app the conversation is on, at the end of the system prompt", async () => {
+test("the formatting guide follows the app the conversation is on, ahead of per-user notes for prompt caching", async () => {
 	const { faux, models } = setup();
 	const requests: ModelContext[] = [];
 	const record = (request: ModelContext) => {
@@ -540,7 +540,7 @@ test("the formatting guide follows the app the conversation is on, at the end of
 	const discord = JSON.stringify(requests[0]);
 	assert.match(discord, /Formatting for Discord/);
 	assert.doesNotMatch(discord, /Formatting for the terminal/);
-	assert.ok(discord.indexOf("<notes>") < discord.indexOf("<formatting>"), "the app's rules come after everything else");
+	assert.ok(discord.indexOf("<formatting>") < discord.indexOf("<notes>"), "static app formatting precedes per-user notes for shared prefix caching");
 	assert.match(JSON.stringify(requests[1]), /Formatting for the terminal/);
 	await agent.harness.close(context);
 });

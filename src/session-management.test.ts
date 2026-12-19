@@ -126,7 +126,7 @@ test("Phase 0: section ordering is deterministic and zero pi.system mutations oc
 		assert.equal(systemEntries.length, 1, "expected exactly 1 baseline pi.system entry with zero mid-session mutations");
 
 		const sections = (systemEntries[0]!.model?.[0] as { sections?: Record<string, string> }).sections!;
-		assert.deepEqual(Object.keys(sections), ["front", "time-zone", "notes", "recent-episodes", "formatting"]);
+		assert.deepEqual(Object.keys(sections), ["front", "time-zone", "formatting", "notes", "recent-episodes"]);
 		assert.equal(sections["recent-episodes"], "<recent-episodes>\nNone yet.\n</recent-episodes>");
 		assert.match(notes.read(), /Has a dog named Pepper/);
 	} finally {

@@ -5,5 +5,6 @@
 	"workerThinkingLevel": "high",
 	"workerQuickThinkingLevel": "medium",
 	"decisionModel": "gemini-decision-2",
-	"speechModel": "gemini-transcribe-1"
+	"speechModel": "gemini-transcribe-1",
+	"backgroundModel": "gemini-3.5-flash-lite"
 }

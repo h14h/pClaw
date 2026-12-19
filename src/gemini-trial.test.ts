@@ -29,6 +29,10 @@ test("trial profile loads the Helium model with minimal thinking, its own rates,
 	assert.equal(model?.cost.cacheRead, 0.075);
 	assert.equal(model?.maxTokens, 65536);
 	assert.ok(model && getSupportedThinkingLevels(model).includes("minimal"));
+	const bg = models.getModel("google", trial.backgroundModel);
+	assert.equal(bg?.id, "gemini-3.5-flash-lite");
+	assert.equal(bg?.cost.input, 0.3);
+	assert.equal(bg?.cost.output, 2.5);
 	const googleIds = models.getModels("google").map((each) => each.id);
 	assert.equal(googleIds.length, new Set(googleIds).size);
 });

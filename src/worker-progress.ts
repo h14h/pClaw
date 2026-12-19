@@ -227,7 +227,7 @@ export function workerProgressPrompt(prompts?: PromptResolver): string {
 
 export async function generateWorkerProgressUpdate(options: {
 	models: Models;
-	config: Pick<Config, "provider" | "model">;
+	config: Pick<Config, "provider" | "model" | "backgroundModel">;
 	prompts?: PromptResolver;
 	workerName: string;
 	brief: string;
@@ -243,7 +243,7 @@ export async function generateWorkerProgressUpdate(options: {
 	signal?: AbortSignal;
 }): Promise<{ status?: string; message?: string }> {
 	try {
-		const model = options.models.getModel(options.config.provider, options.config.model);
+		const model = (options.config.backgroundModel ? options.models.getModel(options.config.provider, options.config.backgroundModel) : undefined) ?? options.models.getModel(options.config.provider, options.config.model);
 		if (model === undefined) throw new Error(`unknown model ${options.config.provider}/${options.config.model}`);
 		const quietNote = options.quietConfirm
 			? `Elapsed: ${formatElapsed(options.elapsedMs)}. It has been quiet for a while and the work is actively progressing; send one short confirmation of what you're doing now.`
