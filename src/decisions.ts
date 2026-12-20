@@ -301,6 +301,8 @@ export type TurnFacts = {
 	ownerDriving: boolean;
 	/** The agent's last message is the one already reported. */
 	repeat: boolean;
+	/** T3 itself reported the run failed (e.g. provider session failed to open). */
+	failed?: boolean;
 };
 export type TurnOutcome = "finished" | "needs_owner" | "procedural" | "blocked" | "still_going";
 export type TurnRead = { outcome: TurnOutcome; surface: "ping" | "note" | "card" };
@@ -309,6 +311,7 @@ export type TurnRead = { outcome: TurnOutcome; surface: "ping" | "note" | "card"
 const ASK_THRESHOLD = 0.4;
 
 export function readTurn(answers: Answers, facts: TurnFacts): TurnRead {
+	if (facts.failed === true) return { outcome: "blocked", surface: facts.ownerDriving ? "card" : "ping" };
 	const asks = yes(answers.asks_owner);
 	let outcome: TurnOutcome = "still_going";
 	if (yes(answers.waiting_on_system) >= 0.6 && asks < 0.6) outcome = "still_going";
@@ -384,16 +387,18 @@ export type MessageFacts = {
 
 /** Simple questions can read as research, so that hint needs a firmer read unless the answer has to be looked up. */
 const WORKER_THRESHOLD = 0.7;
+const IN_JOB_STATUS_THRESHOLD = 0.5;
+const IN_JOB_STEER_THRESHOLD = 0.6;
 
 export function messageGuidance(answers: Answers, facts: MessageFacts = {}, templates?: GuidanceTemplates): string | undefined {
 	const allowT3 = facts.allowT3 !== false;
 	const picks: string[] = [];
 	const size = pick(answers.job_size);
-	const inJob = pick(answers.in_job).choice;
+	const inJob = pick(answers.in_job);
 	const fresh = yes(answers.fresh_check) >= 0.5;
 	// A question about running work mentions the work, so it reads as new work unless this comes first.
-	if ((yes(answers.asks_status) >= 0.5 && facts.liveJobs === true) || inJob === "status") picks.push("message.status");
-	else if (allowT3 && inJob === "steer") picks.push("message.steer");
+	if ((yes(answers.asks_status) >= 0.5 && facts.liveJobs === true) || (inJob.choice === "status" && inJob.p >= IN_JOB_STATUS_THRESHOLD)) picks.push("message.status");
+	else if (allowT3 && inJob.choice === "steer" && inJob.p >= IN_JOB_STEER_THRESHOLD) picks.push("message.steer");
 	else if (facts.voice === true) picks.push("message.voice");
 	else if (yes(answers.thinking_aloud) >= 0.7 && yes(answers.firm_ask) < 0.3) picks.push("message.thinking_aloud");
 	else if (allowT3 && size.choice === "t3_job" && size.p >= 0.5) {

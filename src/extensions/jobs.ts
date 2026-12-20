@@ -10,7 +10,7 @@ import type { WorkerItem } from "../dashboard/types.ts";
 import { type Decided, type Decisions, messageGuidance, messageQuestions, pick, progressGuidance, progressQuestions, projectQuestion, readTurn, TURN_TAIL, turnGuidance, turnQuestions, yes } from "../decisions.ts";
 import { type PromptResolver, readPrompt } from "../prompts.ts";
 import { Routes } from "../routes.ts";
-import { pairedClient, T3Down, t3ModelSelection } from "../t3-client.ts";
+import { pairedClient, parseCapabilities, resolveJobModel, T3Down, t3ModelSelection, type T3ProviderCapability } from "../t3-client.ts";
 import { stamp } from "../time.ts";
 import { currentAsk, isEmoji, setReaction, WORKING } from "./reactions.ts";
 import { combineGuidance, readForWorkers } from "../worker-intent.ts";
@@ -152,7 +152,7 @@ export type ThreadView = {
 	itemCount: number;
 	settled: boolean;
 };
-export type ThreadItem = { type: string; text?: string; creationSource?: string };
+export type ThreadItem = { type: string; title?: string; text?: string; status?: string; creationSource?: string };
 export type Project = { id: string; title: string; machine: string; environmentId?: string; hasRepo: boolean };
 export type Machine = { machine: string; environmentId?: string };
 
@@ -160,7 +160,7 @@ export type Machine = { machine: string; environmentId?: string };
 export type JobBackend = {
 	launch(args: Record<string, unknown>): Promise<{ threadId: string }>;
 	peek(threadId: string, environmentId?: string): Promise<ThreadView>;
-	read(threadId: string, environmentId: string | undefined, from: number): Promise<{ items: ThreadItem[]; position: number }>;
+	read(threadId: string, environmentId: string | undefined, from: number, view?: "messages" | "activity"): Promise<{ items: ThreadItem[]; position: number }>;
 	pending(threadId: string, environmentId?: string): Promise<string[]>;
 	send(threadId: string, environmentId: string | undefined, message: string): Promise<void>;
 	interrupt(threadId: string, environmentId?: string): Promise<void>;
@@ -168,6 +168,8 @@ export type JobBackend = {
 	projects(): Promise<Project[]>;
 	/** Every reachable machine, including ones with no projects yet. */
 	machines(): Promise<Machine[]>;
+	/** Enabled/authenticated providers and models on a machine (omit environmentId for local). */
+	capabilities?(environmentId?: string): Promise<T3ProviderCapability[]>;
 	/** A public link that opens the thread: in the T3 app on a phone that has it, otherwise in T3's hosted web app. */
 	linkFor(threadId: string, environmentId: string | undefined): Promise<string>;
 };
@@ -199,6 +201,7 @@ const OWNER_HERE_MS = 5 * 60_000;
 /** A waiting job gives up after this: by then it's better to ask again than to start out of the blue. */
 const WAIT_MS = 24 * 60 * 60_000;
 const PROJECTS_MS = 10 * 60_000;
+const CAPABILITIES_MS = 60_000;
 const CLIENT_MS = 10 * 60_000;
 const READ_PAGE = 100;
 const READ_PAGES = 5;
@@ -211,6 +214,7 @@ export function t3Backend(t3Url: string, storeFile: string): JobBackend {
 	let client: { value: Awaited<ReturnType<typeof pairedClient>>; at: number } | undefined;
 	let projects: { value: Project[]; at: number } | undefined;
 	let fleet: { value: Machine[]; local: string; at: number } | undefined;
+	const capabilitiesCache = new Map<string, { value: T3ProviderCapability[]; at: number }>();
 	const readFleet = async () => {
 		if (fleet !== undefined && Date.now() - fleet.at < PROJECTS_MS) return fleet;
 		const linked = await call("t3_environment_links", {});
@@ -251,11 +255,19 @@ export function t3Backend(t3Url: string, storeFile: string): JobBackend {
 			return { threadId: result.threadId };
 		},
 		peek: async (threadId, environmentId) => view(await call("t3_thread_read", { threadId, ...environmentArg(environmentId), limit: 1, maxCharsPerItem: 1, runLimit: 1 })),
-		read: async (threadId, environmentId, from) => {
+		read: async (threadId, environmentId, from, readView) => {
 			const items: ThreadItem[] = [];
 			let position = from;
 			for (let page = 0; page < READ_PAGES; page++) {
-				const read = await call("t3_thread_read", { threadId, ...environmentArg(environmentId), afterPosition: position, limit: READ_PAGE, maxCharsPerItem: ITEM_CHARS, runLimit: 1 });
+				const read = await call("t3_thread_read", {
+					threadId,
+					...environmentArg(environmentId),
+					...(readView === undefined ? {} : { view: readView }),
+					afterPosition: position,
+					limit: READ_PAGE,
+					maxCharsPerItem: ITEM_CHARS,
+					runLimit: 1,
+				});
 				items.push(...((read.items as ThreadItem[] | undefined) ?? []));
 				if (typeof read.nextPosition === "number") position = read.nextPosition;
 				if (read.hasMore !== true) break;
@@ -299,6 +311,14 @@ export function t3Backend(t3Url: string, storeFile: string): JobBackend {
 			return projects.value;
 		},
 		machines,
+		capabilities: async (environmentId) => {
+			const key = environmentId ?? "";
+			const cached = capabilitiesCache.get(key);
+			if (cached !== undefined && Date.now() - cached.at < CAPABILITIES_MS) return cached.value;
+			const value = parseCapabilities(await call("orchestrator_capabilities", environmentArg(environmentId)));
+			capabilitiesCache.set(key, { value, at: Date.now() });
+			return value;
+		},
 		linkFor: async (threadId, environmentId) => {
 			const environment = environmentId ?? (await readFleet()).local;
 			return `${HOSTED_T3}/threads/${encodeURIComponent(environment)}/${encodeURIComponent(threadId)}`;
@@ -324,15 +344,25 @@ const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").
 const tail = (text: string, limit: number) => (text.length > limit ? `…${text.slice(-limit)}` : text);
 const firstLine = (text: string) => (text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "").slice(0, 180);
 
-/** The last thing the agent said, and whether a person, not pclaw, spoke to it most recently. */
-export function readItems(items: ThreadItem[]): { lastMessage?: string; ownerDriving: boolean } {
+/** The last thing the agent said, any T3 error item, and whether a person, not pclaw, spoke to it most recently. */
+export function readItems(items: ThreadItem[]): { lastMessage?: string; lastError?: string; ownerDriving: boolean } {
 	let lastMessage: string | undefined;
+	let lastError: string | undefined;
 	let ownerDriving = false;
 	for (const item of items) {
 		if (item.type === "assistant_message" && item.text?.trim()) lastMessage = item.text;
+		if (item.type === "error" && (item.text?.trim() || item.title?.trim())) {
+			const title = item.title?.trim();
+			const body = item.text?.trim();
+			lastError = title && body && !body.startsWith(title) ? `${title}: ${body}` : (body || title);
+		}
 		if (item.type === "user_message") ownerDriving = item.creationSource !== "mcp";
 	}
-	return { ...(lastMessage === undefined ? {} : { lastMessage }), ownerDriving };
+	return {
+		...(lastMessage === undefined ? {} : { lastMessage }),
+		...(lastError === undefined ? {} : { lastError }),
+		ownerDriving,
+	};
 }
 
 /** T3's status says a turn ended, not why, so a finished thread and one asking a question look the same. */
@@ -485,17 +515,37 @@ export function createJobs(options: JobsOptions) {
 	/** A T3 turn ended: read it, refresh the card, get a read from the decision model, and wake the conversation. */
 	async function handleTurn(job: Job, view: ThreadView, context: Context): Promise<void> {
 		const key = turnKey(view);
-		const { items, position } = await backend.read(job.threadId, job.environmentId, job.position ?? 0);
-		const { lastMessage, ownerDriving } = readItems(items);
-		const message = lastMessage ?? job.lastMessage ?? "(the agent said nothing new)";
-		const facts = { ownerDriving, repeat: lastMessage === undefined || tail(lastMessage, 6_000) === job.lastMessage };
+		const factual = factualState(view);
+		const failedRun = factual === "failed";
+		let { items, position } = await backend.read(job.threadId, job.environmentId, job.position ?? 0, failedRun ? "activity" : undefined);
+		let { lastMessage, lastError, ownerDriving } = readItems(items);
+		if (failedRun && lastError === undefined && lastMessage === undefined && (job.position ?? 0) > 0) {
+			const full = await backend.read(job.threadId, job.environmentId, 0, "activity");
+			items = full.items;
+			position = Math.max(position, full.position);
+			({ lastMessage, lastError, ownerDriving } = readItems(items));
+		}
+		const fresh = lastMessage ?? lastError;
+		const message = fresh ?? job.lastMessage ?? (failedRun ? `T3 run ${view.status} with no error details.` : "(the agent said nothing new)");
+		const facts = {
+			ownerDriving,
+			repeat: failedRun ? false : fresh === undefined || tail(fresh, 6_000) === job.lastMessage,
+			...(failedRun ? { failed: true } : {}),
+		};
 		job.lastMessage = tail(message, 6_000);
 		const pending = view.pendingRequestCount > 0 ? await backend.pending(job.threadId, job.environmentId).catch(() => []) : [];
 		const id = `turn:${job.id}:${key}`;
-		const decided: Decided | undefined = await decisions.ask({ id, site: "job-turn", job: job.id, timeoutMs: 5_000, state: { last_message: message.slice(-TURN_TAIL) }, questions: turnQuestions });
+		const decided: Decided | undefined = await decisions.ask({
+			id,
+			site: "job-turn",
+			job: job.id,
+			timeoutMs: 5_000,
+			state: { last_message: message.slice(-TURN_TAIL), ...(factual === undefined ? {} : { t3_status: view.status }) },
+			questions: turnQuestions,
+		});
 		const read = decided === undefined ? undefined : readTurn(decided.answers, facts);
 		const summary = await summarize(job, message);
-		job.state = factualState(view) ?? summary.state ?? (read === undefined ? undefined : FROM_OUTCOME[read.outcome]) ?? "idle";
+		job.state = factual ?? summary.state ?? (read === undefined ? undefined : FROM_OUTCOME[read.outcome]) ?? "idle";
 		job.status = summary.line;
 		job.handled = key;
 		job.position = position;
@@ -527,7 +577,8 @@ export function createJobs(options: JobsOptions) {
 					`<job-update job="${job.id}" title="${job.title.replaceAll('"', "'")}" t3_status="${view.status}" turn="${view.runCount}" pending_requests="${view.pendingRequestCount}" card="${job.state}"${where}>`,
 					`Card now says: ${job.status}`,
 					...(pending.length === 0 ? [] : [`Pending in T3: ${pending.join("\n")}`]),
-					`The agent's last message:\n${tail(message, 4_000)}`,
+					...(lastError === undefined ? [] : [`Error from T3:\n${tail(lastError, 2_000)}`]),
+					...(lastError !== undefined && lastMessage === undefined ? [] : [`The agent's last message:\n${tail(message, 4_000)}`]),
 					"</job-update>",
 					...(shown === undefined ? [] : [shown]),
 				].join("\n"),
@@ -697,28 +748,41 @@ export function createJobs(options: JobsOptions) {
 		return found;
 	}
 
-	async function launch(request: StartRequest, where: Awaited<ReturnType<typeof place>>, model: string): Promise<string> {
+	async function resolveLaunchModel(requested: string, where: Awaited<ReturnType<typeof place>>): Promise<{ model: string; selection: Record<string, unknown> }> {
+		if (backend.capabilities === undefined) return { model: requested, selection: t3ModelSelection(requested) };
+		let providers: T3ProviderCapability[];
+		try {
+			providers = await backend.capabilities(where.environmentId);
+		} catch (error) {
+			if (error instanceof T3Down) throw error;
+			return { model: requested, selection: t3ModelSelection(requested) };
+		}
+		return resolveJobModel(requested, providers, where.machine);
+	}
+
+	async function launch(request: StartRequest, where: Awaited<ReturnType<typeof place>>, model: string): Promise<{ threadId: string; model: string }> {
 		const { project, environmentId } = where;
+		const resolved = await resolveLaunchModel(model, where);
 		const workspace = request.workspace ?? (project?.hasRepo === true ? "worktree" : "root");
 		const launched = await backend.launch({
 			title: request.title,
 			...environmentArg(environmentId),
 			...(project === undefined ? { scratch: true } : { projectId: project.id, workspaceStrategy: workspace === "worktree" ? { type: "worktree", baseRef: request.base_ref ?? "main" } : { type: "root" } }),
 			message: `${JOB_NOTE}\n\n${request.brief}`,
-			modelSelection: t3ModelSelection(model),
+			modelSelection: resolved.selection,
 			runtimeMode: "full-access",
 		});
-		return launched.threadId;
+		return { threadId: launched.threadId, model: resolved.model };
 	}
 
 	/** T3 was down when this job was asked for. Start it if T3's back; if it can't start at all, say so. */
 	async function startWaiting(job: Job, context: Context): Promise<void> {
 		try {
 			const where = await place(job.start!);
-			const threadId = await launch(job.start!, where, job.model!);
+			const launched = await launch(job.start!, where, job.model!);
 			// Saved before anything else can fail, so the keeper can't launch it twice.
-			store.put(Object.assign(job, { threadId, machine: where.machine, ...environmentArg(where.environmentId), ...(where.project === undefined ? {} : { project: where.project.title }), state: "working", status: "Starting up.", startedAt: Date.now(), start: undefined }));
-			job.link = await backend.linkFor(threadId, where.environmentId).catch(() => undefined);
+			store.put(Object.assign(job, { threadId: launched.threadId, model: launched.model, machine: where.machine, ...environmentArg(where.environmentId), ...(where.project === undefined ? {} : { project: where.project.title }), state: "working", status: "Starting up.", startedAt: Date.now(), start: undefined }));
+			job.link = await backend.linkFor(launched.threadId, where.environmentId).catch(() => undefined);
 			store.put(job);
 			await refreshCard(job);
 			await setAskReaction(job, job.emoji ?? WORKING, context);
@@ -833,13 +897,22 @@ export function createJobs(options: JobsOptions) {
 			job.ownerAt = Date.now();
 			store.put(job);
 		}
+		const steerableJob =
+			job !== undefined && job.worker === undefined && job.state !== "done" && job.state !== "failed" && job.state !== "stopped" && job.state !== "closed"
+				? job
+				: undefined;
 		const decided = await decisions.ask({
 			id: `message:${input.id}`,
 			site: "message",
 			timeoutMs: 1_500,
 			...(job === undefined ? {} : { job: job.id }),
-			state: { channel: input.channel, message: input.text.slice(-4_000), active_jobs: live.slice(0, 10).map((each) => each.title), ...(job === undefined ? {} : { this_job: job.title, card_says: job.status }) },
-			questions: messageQuestions(job !== undefined),
+			state: {
+				channel: input.channel,
+				message: input.text.slice(-4_000),
+				active_jobs: live.slice(0, 10).map((each) => each.title),
+				...(steerableJob === undefined ? {} : { this_job: steerableJob.title, job_state: steerableJob.state, card_says: steerableJob.status }),
+			},
+			questions: messageQuestions(steerableJob !== undefined),
 		});
 		if (decided === undefined) return undefined;
 		let project: { project: string; machine: string } | undefined;
@@ -889,13 +962,16 @@ export function createJobs(options: JobsOptions) {
 		delete job.awaitingReply;
 		job.told = [...job.told, reply.slice(0, 300)].slice(-5);
 		const ended = job.state === "done" || job.state === "failed";
-		if (ended && job.worker !== undefined) job.status = firstLine(reply);
-		if (ended && job.closedOut !== true && job.origin.startsWith("discord:channel:")) {
+		const closing = ended && job.closedOut !== true;
+		if (closing) {
 			job.closedOut = true;
-			void surface.current?.remember(job, reply).catch((error: unknown) => console.error(`[pclaw] couldn't close out ${job.id}`, error));
+			if (job.worker !== undefined) job.status = firstLine(reply);
+			if (job.origin.startsWith("discord:channel:")) {
+				void surface.current?.remember(job, reply).catch((error: unknown) => console.error(`[pclaw] couldn't close out ${job.id}`, error));
+			}
 		}
 		store.put(job);
-		if (ended && job.worker !== undefined) void refreshCard(job);
+		if (closing && job.worker !== undefined) void refreshCard(job);
 		decisions.record({ type: "delivery", job: job.id, decision: job.decision, mode, chars: reply.length });
 		return mode;
 	}
@@ -928,7 +1004,7 @@ export function createJobs(options: JobsOptions) {
 					brief: opt(str({ description: "Self-contained brief: the goal and why, relevant facts, constraints, and what done looks like. Required unless thread_id is given." })),
 					project: opt(str({ description: "Project name from list_projects. Omit for a scratch thread on `machine`." })),
 					machine: opt(str({ description: "Which machine: mp1, pc1, mm1. Defaults to the project's machine, else this one." })),
-					model: opt(str({ description: `T3 model id. Defaults to ${config.jobModel}.` })),
+					model: opt(str({ description: `T3 model or provider (e.g. "codex", "claude", or "provider/model"). Defaults to ${config.jobModel}. Use t3_capabilities (via tool_search, passing machine) to list what's enabled on a machine.` })),
 					workspace: opt(union([lit("worktree"), lit("root")], { description: "worktree (default for git projects): a fresh checkout. root: the project's own folder." })),
 					base_ref: opt(str({ description: 'Branch a worktree starts from. Defaults to "main".' })),
 					thread_id: opt(str({ description: "An existing T3 thread to track instead of launching one." })),
@@ -941,12 +1017,16 @@ export function createJobs(options: JobsOptions) {
 					const origin = Object.keys(routes).find((address) => routes[address] === api.conversationId);
 					if (origin === undefined) throw new Error("This conversation has no address, so a job here couldn't report back.");
 					if (args.thread_id === undefined && args.brief === undefined) throw new Error("A new job needs a brief.");
-					const model = args.model ?? config.jobModel;
+					let model = args.model ?? config.jobModel;
 					let where: Awaited<ReturnType<typeof place>> | undefined;
 					let threadId = args.thread_id;
 					try {
 						where = await place(args);
-						threadId ??= await launch(args, where, model);
+						if (threadId === undefined) {
+							const launched = await launch(args, where, model);
+							threadId = launched.threadId;
+							model = launched.model;
+						}
 					} catch (error) {
 						// Watching an existing thread has nothing to hold on to, so only a new job can wait.
 						if (!(error instanceof T3Down) || args.thread_id !== undefined) throw error;

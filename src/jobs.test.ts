@@ -289,6 +289,7 @@ test("a worker's thread gets updates in its own words, and only when there's som
 	assert.equal(parts.store.get(job.id)!.status, "all clear, none of them are stuck.");
 	assert.deepEqual(shared, ["all clear, none of them are stuck.\nmore detail"], "the channel remembers it");
 	assert.equal(agent.jobs.delivery("discord:thread:777", "anything else?"), "silent");
+	assert.equal(parts.store.get(job.id)!.status, "all clear, none of them are stuck.", "follow-up chat doesn't overwrite the finished worker's card");
 	assert.equal(shared.length, 1);
 	assert.equal(cards.at(-1), "done");
 	await setStatus("idle");
@@ -471,6 +472,10 @@ test("a turn counts as ended on what T3 reports, including pending questions mid
 test("reading a thread finds the agent's last words and who spoke to it last", () => {
 	assert.deepEqual(readItems([{ type: "user_message", creationSource: "mcp", text: "go" }, { type: "assistant_message", text: "done" }]), { lastMessage: "done", ownerDriving: false });
 	assert.equal(readItems([{ type: "user_message", creationSource: "web", text: "try again" }]).ownerDriving, true);
+	assert.deepEqual(
+		readItems([{ type: "error", title: "Provider session failed to open", text: "Failed to open antigravity provider session." }]),
+		{ lastError: "Provider session failed to open: Failed to open antigravity provider session.", ownerDriving: false },
+	);
 });
 
 test("every template a read can pick exists", () => {
@@ -491,6 +496,9 @@ test("a turn's read combines d1's answers with what's known for certain", () => 
 	assert.equal(readTurn({ ...NEEDS_YOU, asks_owner: noul(0.1), waiting_on_system: noul(0.95) }, away).outcome, "still_going");
 	assert.equal(readTurn({ ...NEEDS_YOU, asks_owner: noul(0.1), failed: noul(0.9) }, away).outcome, "blocked");
 	assert.deepEqual(readTurn({ ...NEEDS_YOU, asks_owner: noul(0.1), job_complete: noul(0.9) }, away), { outcome: "finished", surface: "ping" });
+	const lowFailed = { asks_owner: noul(0.03), real_decision: noul(0.15), failed: noul(0.15), waiting_on_system: noul(0.07), job_complete: noul(0.09), hard_to_undo: noul(0.03) };
+	assert.deepEqual(readTurn(lowFailed, { ownerDriving: false, repeat: false, failed: true }), { outcome: "blocked", surface: "ping" }, "a T3-reported failed run always pings as blocked");
+	assert.deepEqual(readTurn(lowFailed, { ownerDriving: true, repeat: false, failed: true }), { outcome: "blocked", surface: "card" }, "unless the owner is already driving");
 });
 
 test("hints reflect the read, and stay out of the way when nothing stands out", () => {
@@ -520,6 +528,8 @@ test("hints reflect the read, and stay out of the way when nothing stands out", 
 	assert.doesNotMatch(memo, /don't start work/, "a rambling memo can end in a real ask");
 	assert.ok("in_job" in messageQuestions(true));
 	assert.ok(!("in_job" in messageQuestions(false)));
+	assert.equal(messageGuidance({ ...chat, in_job: choice("steer", 0.49) }), undefined, "weak in_job=steer does not fire message_job");
+	assert.match(messageGuidance({ ...chat, in_job: choice("steer", 0.75) })!, /message_job/);
 });
 
 test("arms are stable and split near the holdout", () => {
@@ -811,4 +821,136 @@ test("the T3 client names a down server, and picks up a session T3 forgot in a r
 	seen.length = 0;
 	assert.deepEqual(await client.callTool("t3_project_list"), { ok: true });
 	assert.deepEqual(seen, ["tools/call", "initialize", "notifications/initialized", "tools/call"]);
+});
+
+test("a failed T3 run reads activity error items and pings as blocked instead of NO_REPLY", async () => {
+	const lowScores: Answers = {
+		asks_owner: noul(0.03),
+		real_decision: noul(0.15),
+		failed: noul(0.15),
+		waiting_on_system: noul(0.07),
+		job_complete: noul(0.09),
+		hard_to_undo: noul(0.03),
+	};
+	const parts = setup("t3-error", lowScores);
+	const { state, backend, running } = fakeBackend();
+	const views: (string | undefined)[] = [];
+	backend.read = async (_thread, _env, from, view) => {
+		views.push(view);
+		return {
+			items: [
+				{ type: "command_execution", title: "Workspace ready", text: "ok" },
+				{ type: "error", title: "Provider session failed to open", text: "Failed to open antigravity provider session." },
+			],
+			position: from + 2,
+		};
+	};
+	const requests: ModelContext[] = [];
+	parts.faux.setResponses([
+		start({ title: "mm1 check", brief: "Check mm1.", machine: "mm1" }),
+		summary("blocked", "Antigravity provider session failed to open on mm1."),
+		(request) => {
+			requests.push(request);
+			return fauxAssistantMessage([fauxToolCall("ping_owner", { job: parts.store.all()[0]!.id })], { stopReason: "toolUse" });
+		},
+		fauxAssistantMessage("mm1 couldn't open an antigravity session"),
+	]);
+	const { conversation, replies, keeper, idle, close } = await open("t3-error", parts, backend);
+	await conversation.submit({ type: "input", content: "check mm1", requestId: "discord:9" }, context);
+	await idle();
+
+	state.view = { ...running, status: "failed", activeRunId: null };
+	await keeper.tick();
+	await idle();
+	const job = parts.store.all()[0]!;
+	assert.deepEqual(views, ["activity"]);
+	assert.equal(job.state, "failed");
+	assert.equal(job.status, "Antigravity provider session failed to open on mm1.");
+	const update = lastMessage(requests[0]!);
+	assert.match(update, /Error from T3:/);
+	assert.match(update, /Provider session failed to open/);
+	assert.doesNotMatch(update, /said nothing new/);
+	assert.doesNotMatch(update, /NO_REPLY/);
+	assert.match(update, /worth interrupting/);
+	assert.equal(replies.at(-1), "ping: mm1 couldn't open an antigravity session");
+	await close();
+});
+
+test("start_job validates models against the target machine's capabilities and resolves bare provider names", async () => {
+	const parts = setup("caps", undefined);
+	const { state, backend } = fakeBackend();
+	backend.capabilities = async (envId) =>
+		envId === "env-mm1"
+			? [
+					{ providerInstanceId: "codex", driverKind: "codex", displayName: "Codex", models: [{ id: "gpt-6.3-astra", favorite: true }, { id: "gpt-6.2-sol" }], constraints: [] },
+					{ providerInstanceId: "antigravity", driverKind: "antigravity", displayName: "Antigravity", models: [], constraints: ["Provider is not authenticated."] },
+				]
+			: [{ providerInstanceId: "antigravity", driverKind: "antigravity", displayName: "Antigravity", models: [{ id: "gemini-4-neon", favorite: true }], constraints: [] }];
+	const toolResults: string[] = [];
+	parts.faux.setResponses([
+		// First call omits model on mm1 -> antigravity is unauthenticated on mm1 -> rejected before launch.
+		start({ title: "mm1 check", brief: "Check mm1.", machine: "mm1" }),
+		(request) => {
+			toolResults.push(lastMessage(request));
+			// Model sees the exact available providers on mm1 and retries with bare "codex".
+			return start({ title: "mm1 check", brief: "Check mm1.", machine: "mm1", model: "codex" });
+		},
+	]);
+	const { conversation, idle, close } = await open("caps", parts, backend);
+	await conversation.submit({ type: "input", content: "check mm1", requestId: "discord:9" }, context);
+	await idle();
+	assert.match(toolResults[0]!, /Provider is not authenticated/);
+	assert.match(toolResults[0]!, /codex \(gpt-6\.3-astra/);
+	assert.equal(state.launched.length, 1);
+	assert.deepEqual(state.launched[0]!.modelSelection, { instanceId: "codex", model: "gpt-6.3-astra" });
+	assert.equal(parts.store.all().length, 1);
+	assert.equal(parts.store.all()[0]!.model, "codex/gpt-6.3-astra");
+	await close();
+});
+
+test("guideMessage skips in_job for finished workers and failed jobs, and includes job_state for live T3 jobs", async () => {
+	const asked: { questions: string[]; state: Record<string, unknown> }[] = [];
+	const faux = fauxProvider();
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const decisions = decisionClient({
+		url: "http://decide.test",
+		logFile: join(dir, "in-job-gate.jsonl"),
+		holdout: 0,
+		fetchFn: (async (_url: string, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body)) as { state: string; questions: Record<string, unknown> };
+			asked.push({ questions: Object.keys(body.questions), state: JSON.parse(body.state) as Record<string, unknown> });
+			const answers: Answers = {
+				job_size: choice("answer"),
+				fresh_check: noul(0.1),
+				...(Object.hasOwn(body.questions, "in_job") ? { in_job: choice("steer", 0.9) } : {}),
+			};
+			return new Response(JSON.stringify({ answers }), { status: 200 });
+		}) as typeof fetch,
+	});
+	const store = new JobStore(join(dir, "in-job-gate.json"));
+	const { backend } = fakeBackend();
+	const { agent, close } = await open("in-job-gate", { faux, models, decisions, log: join(dir, "in-job-gate.jsonl"), store }, backend);
+	try {
+		// 1. Finished worker in thread 777: no in_job question.
+		store.put({ id: "w-1", title: "beer", brief: "", threadId: "s", worker: { name: "beer", conversationId: 1 as never }, machine: "mp1", origin: "discord:channel:42", discordThreadId: "777", state: "done", status: "blocked", told: [], startedAt: 1, updatedAt: 1 });
+		const wHint = await agent.jobs.guideMessage({ id: "m1", text: "try codex on mm1", channel: "beer", discordThreadId: "777" });
+		assert.equal(asked.at(-1)!.questions.includes("in_job"), false);
+		assert.equal(wHint, undefined);
+
+		// 2. Failed T3 job in thread 777: no in_job question.
+		store.put({ id: "j-fail", title: "mm1", brief: "", threadId: "t1", machine: "mm1", origin: "discord:thread:777", discordThreadId: "777", state: "failed", status: "err", told: [], startedAt: 2, updatedAt: 2 });
+		const fHint = await agent.jobs.guideMessage({ id: "m2", text: "why did it fail?", channel: "beer", discordThreadId: "777" });
+		assert.equal(asked.at(-1)!.questions.includes("in_job"), false);
+		assert.equal(fHint, undefined);
+
+		// 3. Working T3 job in thread 777: asks in_job and passes job_state.
+		store.put({ id: "j-live", title: "pc1", brief: "", threadId: "t2", machine: "pc1", origin: "discord:thread:777", discordThreadId: "777", state: "working", status: "running", told: [], startedAt: 3, updatedAt: 3 });
+		const lHint = await agent.jobs.guideMessage({ id: "m3", text: "skip duneyrr", channel: "beer", discordThreadId: "777" });
+		assert.equal(asked.at(-1)!.questions.includes("in_job"), true);
+		assert.equal(asked.at(-1)!.state.job_state, "working");
+		assert.match(lHint ?? "", /message_job/);
+	} finally {
+		await close();
+	}
 });

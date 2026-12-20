@@ -246,6 +246,130 @@ async function refreshIfNeeded(t3Url: string, storeFile: string): Promise<string
 	return store.accessToken;
 }
 
+export type T3ProviderModel = { id: string; favorite?: boolean };
+export type T3ProviderCapability = {
+	providerInstanceId: string;
+	driverKind?: string;
+	displayName?: string;
+	models: T3ProviderModel[];
+	constraints: string[];
+};
+
+const UNAVAILABLE_CONSTRAINT = /disabled|not authenticated|unauthenticated|unavailable/i;
+
+export function parseCapabilities(value: unknown): T3ProviderCapability[] {
+	const record = asRecord(value);
+	const rawProviders = Array.isArray(record?.providers) ? record.providers : [];
+	const providers: T3ProviderCapability[] = [];
+	for (const entry of rawProviders) {
+		const raw = asRecord(entry);
+		if (raw === undefined || typeof raw.providerInstanceId !== "string" || raw.providerInstanceId === "") continue;
+		const models: T3ProviderModel[] = [];
+		if (Array.isArray(raw.models)) {
+			for (const item of raw.models) {
+				const modelRecord = asRecord(item);
+				if (modelRecord !== undefined && typeof modelRecord.id === "string" && modelRecord.id !== "") {
+					models.push({ id: modelRecord.id, ...(modelRecord.favorite === true ? { favorite: true } : {}) });
+				}
+			}
+		}
+		const constraints = Array.isArray(raw.constraints) ? raw.constraints.filter((c): c is string => typeof c === "string" && c.trim() !== "") : [];
+		providers.push({
+			providerInstanceId: raw.providerInstanceId,
+			...(typeof raw.driverKind === "string" ? { driverKind: raw.driverKind } : {}),
+			...(typeof raw.displayName === "string" ? { displayName: raw.displayName } : {}),
+			models,
+			constraints,
+		});
+	}
+	return providers;
+}
+
+export function isProviderUsable(provider: T3ProviderCapability): boolean {
+	return provider.models.length > 0 && !provider.constraints.some((constraint) => UNAVAILABLE_CONSTRAINT.test(constraint));
+}
+
+function matchesProviderName(provider: T3ProviderCapability, name: string): boolean {
+	const wanted = name.trim().toLowerCase();
+	if (wanted === "") return false;
+	const aliases = [provider.providerInstanceId, provider.driverKind, provider.displayName].filter((v): v is string => typeof v === "string").map((v) => v.toLowerCase());
+	if (aliases.includes(wanted)) return true;
+	if (wanted === "claude" && aliases.includes("claudeagent")) return true;
+	return false;
+}
+
+function formatAvailableProviders(providers: T3ProviderCapability[], machine: string): string {
+	const usable = providers.filter(isProviderUsable);
+	if (usable.length === 0) return `none enabled on ${machine}`;
+	return usable
+		.map((provider) => {
+			const ordered = [...provider.models].sort((a, b) => Number(b.favorite === true) - Number(a.favorite === true));
+			const shown = ordered.slice(0, 4).map((m) => m.id);
+			const more = ordered.length > shown.length ? `, +${ordered.length - shown.length} more` : "";
+			return `${provider.providerInstanceId} (${shown.join(", ")}${more})`;
+		})
+		.join(", ");
+}
+
+/**
+ * Validate and resolve a requested T3 model or bare provider name (e.g. `"codex"`, `"codex/gpt-6.3-astra"`,
+ * `"claude-opus-5-5"`) against a machine's live `orchestrator_capabilities`. When `providers` is empty (e.g. an
+ * older server or mock without capabilities), falls back to `t3ModelSelection(requested)`.
+ */
+export function resolveJobModel(requested: string, providers: T3ProviderCapability[], machine: string): { model: string; selection: Record<string, unknown> } {
+	const trimmed = requested.trim();
+	if (providers.length === 0) return { model: trimmed, selection: t3ModelSelection(trimmed) };
+	const unavailable = (provider: T3ProviderCapability) => {
+		const why = provider.constraints.length > 0 ? ` (${provider.constraints.join("; ")})` : "";
+		return new Error(`${provider.providerInstanceId} isn't available on ${machine}${why}. Available on ${machine}: ${formatAvailableProviders(providers, machine)}.`);
+	};
+	const findProvider = (name: string) => {
+		const matches = providers.filter((provider) => matchesProviderName(provider, name));
+		return matches.find(isProviderUsable) ?? matches[0];
+	};
+	const pickDefault = (provider: T3ProviderCapability) => provider.models.find((m) => m.favorite === true) ?? provider.models[0]!;
+
+	const slash = trimmed.indexOf("/");
+	if (slash === -1) {
+		const matchedProvider = findProvider(trimmed);
+		if (matchedProvider !== undefined) {
+			if (!isProviderUsable(matchedProvider)) throw unavailable(matchedProvider);
+			const chosen = pickDefault(matchedProvider);
+			const model = `${matchedProvider.providerInstanceId}/${chosen.id}`;
+			return { model, selection: t3ModelSelection(model) };
+		}
+	} else if (slash > 0) {
+		const prefix = trimmed.slice(0, slash);
+		const modelPart = trimmed.slice(slash + 1);
+		const matchedProvider = findProvider(prefix);
+		if (matchedProvider !== undefined) {
+			if (!isProviderUsable(matchedProvider)) throw unavailable(matchedProvider);
+			const found = matchedProvider.models.find((m) => m.id.toLowerCase() === modelPart.toLowerCase());
+			if (found === undefined) {
+				const list = matchedProvider.models.slice(0, 8).map((m) => m.id).join(", ");
+				throw new Error(`Unknown model "${modelPart}" for ${matchedProvider.providerInstanceId} on ${machine}. Available ${matchedProvider.providerInstanceId} models: ${list}.`);
+			}
+			const model = `${matchedProvider.providerInstanceId}/${found.id}`;
+			return { model, selection: t3ModelSelection(model) };
+		}
+	}
+
+	// Bare model id (including ids that contain a slash like "pc1/inkling-2-mini").
+	for (const provider of providers.filter(isProviderUsable)) {
+		const found = provider.models.find((m) => m.id.toLowerCase() === trimmed.toLowerCase());
+		if (found !== undefined) {
+			const model = `${provider.providerInstanceId}/${found.id}`;
+			return { model, selection: t3ModelSelection(model) };
+		}
+	}
+	const inferred = t3ModelSelection(trimmed).instanceId;
+	if (typeof inferred === "string") {
+		const matchedProvider = findProvider(inferred);
+		if (matchedProvider !== undefined && !isProviderUsable(matchedProvider)) throw unavailable(matchedProvider);
+	}
+	throw new Error(`Model "${trimmed}" isn't available on ${machine}. Available on ${machine}: ${formatAvailableProviders(providers, machine)}.`);
+}
+
 /** Build a T3 `t3_thread_launch` modelSelection from `"<instanceId>/<model>"` or a bare model id. */
 export function t3ModelSelection(model: string): Record<string, unknown> {
 	const slash = model.indexOf("/");
@@ -579,9 +703,12 @@ export class T3Client {
 		return args;
 	}
 
-	async getThread(threadId: string, projectId?: string): Promise<unknown> {
+	async getThread(threadId: string, projectId?: string, options?: { environmentId?: string; view?: "messages" | "activity" }): Promise<unknown> {
 		const { get } = await this.toolMap();
 		if (get === undefined) throw new Error("T3's MCP server offered no thread-reading tool. Run t3_status to see what it offers.");
+		if (options?.environmentId !== undefined || options?.view !== undefined) {
+			return this.callTool(get, compactArgs({ threadId, projectId, environmentId: options.environmentId, view: options.view }));
+		}
 		return this.callTool(get, await this.#argsFor(get, { threadId, ...(projectId === undefined ? {} : { projectId }) }));
 	}
 

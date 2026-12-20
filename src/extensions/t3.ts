@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { bool, lit, map, num, obj, opt, str, union, unknown } from "@earendil-works/pi-schema";
 import { defineDoc, defineExtension, defineTask, defineTool } from "@earendil-works/pi-durable";
 import {
@@ -156,6 +157,20 @@ export function t3Extension(options: T3Options) {
 		}
 	};
 	const mapped = (label: string, key: T3ToolKey, args: Record<string, unknown>) => run(label, (paired) => paired.callMapped(key, args));
+	const resolveEnvironment = async (paired: Awaited<ReturnType<typeof client>>, environmentId?: string, machine?: string): Promise<string | undefined> => {
+		if (environmentId !== undefined || machine === undefined) return environmentId;
+		const wanted = machine.trim().toLowerCase();
+		const local = hostname().replace(/\..*$/, "");
+		if (wanted === "" || wanted === local.toLowerCase()) return undefined;
+		const raw = await paired.callTool("t3_environment_links", {});
+		const links = raw !== null && typeof raw === "object" && Array.isArray((raw as { links?: unknown }).links) ? ((raw as { links: Record<string, unknown>[] }).links) : [];
+		const found = links.find((link) => String(link.label ?? "").toLowerCase() === wanted);
+		if (found === undefined || typeof found.environmentId !== "string") {
+			const names = [local, ...links.map((link) => String(link.label ?? "")).filter(Boolean)];
+			throw new Error(`Unknown T3 machine "${machine}". Known: ${names.join(", ")}.`);
+		}
+		return found.environmentId;
+	};
 	const literals = (...values: string[]) => union(values.map((value) => lit(value)));
 	const objectArgs = map(unknown(), { description: "Exact fields for this T3 tool, passed verbatim (see t3_status for tool names; nested objects like modelSelection/workspaceStrategy/schedule go here in full)." });
 	return defineExtension({
@@ -263,12 +278,21 @@ export function t3Extension(options: T3Options) {
 			}),
 			defineTool({
 				name: "t3_get_thread",
-				description: "Read one T3 thread by id (from t3_list_threads): status and recent messages, as T3 returns them. Pass projectId too when you know it.",
-				parameters: obj({ threadId: str(), projectId: opt(str()) }, { open: true }),
+				description: "Read one T3 thread by id (from t3_list_threads): status and recent messages, as T3 returns them. Pass machine or environmentId for a linked machine, and view=\"activity\" to see error items and tool calls.",
+				parameters: obj({
+					threadId: str(),
+					projectId: opt(str()),
+					machine: opt(str({ description: "Linked machine name (e.g. mm1, pc1); omit for the local T3 server." })),
+					environmentId: opt(str({ description: "Linked machine environmentId; omit for the local T3 server." })),
+					view: opt(literals("messages", "activity")),
+				}, { open: true }),
 				replay: "safe",
-				execute: async ({ threadId, projectId }) => {
+				execute: async ({ threadId, projectId, machine, environmentId, view }) => {
 					try {
-						const result = await (await client()).getThread(threadId, projectId);
+						const paired = await client();
+						const resolvedEnv = await resolveEnvironment(paired, environmentId, machine);
+						const options = resolvedEnv !== undefined || view !== undefined ? { ...(resolvedEnv === undefined ? {} : { environmentId: resolvedEnv }), ...(view === undefined ? {} : { view: view as "messages" | "activity" }) } : undefined;
+						const result = await paired.getThread(threadId, projectId, options);
 						return text(clip(typeof result === "string" ? result : JSON.stringify(result, null, 2)));
 					} catch (error) {
 						return text(`Couldn't read T3 thread ${threadId}: ${messageOf(error)}`, true);
@@ -352,10 +376,17 @@ export function t3Extension(options: T3Options) {
 			}),
 			defineTool({
 				name: "t3_capabilities",
-				description: "List T3's provider instances, models, and orchestration features (orchestrator_capabilities). Use it to pick a modelSelection/target before launching, configuring, or delegating.",
-				parameters: obj({}, { open: true }),
+				description: "List T3's provider instances, models, and orchestration features (orchestrator_capabilities). Pass machine (e.g. mm1, pc1) or environmentId to check which providers and models are enabled/authenticated on a remote machine.",
+				parameters: obj({
+					machine: opt(str({ description: "Linked machine name (e.g. mm1, pc1); omit for the local T3 server." })),
+					environmentId: opt(str({ description: "Linked machine environmentId; omit for the local T3 server." })),
+				}, { open: true }),
 				replay: "safe",
-				execute: async () => mapped("Couldn't read T3 capabilities", "capabilities", {}),
+				execute: async ({ machine, environmentId }) =>
+					run("Couldn't read T3 capabilities", async (paired) => {
+						const resolvedEnv = await resolveEnvironment(paired, environmentId, machine);
+						return paired.callMapped("capabilities", resolvedEnv === undefined ? {} : { environmentId: resolvedEnv });
+					}),
 			}),
 			defineTool({
 				name: "t3_launch_thread",

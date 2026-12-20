@@ -51,7 +51,7 @@ If this becomes a job, the likely project is {project} on {machine}.
 This came in as a voice memo, so it may ramble. Read for what they keep coming back to and where they land at the end, more than any one word. A long memo can mix thinking out loud with real asks: pick out the asks, and treat the rest as context.
 
 ## message.thinking_aloud
-This reads as thinking out loud, not a request. Think it through with them, and don't start work unless they ask.
+This reads as thinking out loud, not a request. Think it through with them, and don't start work unless they actually asked you to (including a conditional ask like "if so, go ahead").
 
 ## message.status
 They seem to be asking how a job is going. Check it with `list_jobs` before answering, and never guess.

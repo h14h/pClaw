@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createToolSearchTool } from "@earendil-works/pi-durable/tool-search";
 import { defaults } from "./config.ts";
 import { t3Extension } from "./extensions/t3.ts";
-import { attentionEvents, authorizeUrl, codeChallenge, lastAssistantText, launchedThreadId, pairedClient, parseProjects, parseThreads, pickTools, runT3Turn, saveT3Store, T3Client, t3ModelSelection } from "./t3-client.ts";
+import { attentionEvents, authorizeUrl, codeChallenge, lastAssistantText, launchedThreadId, pairedClient, parseCapabilities, parseProjects, parseThreads, pickTools, resolveJobModel, runT3Turn, saveT3Store, T3Client, t3ModelSelection } from "./t3-client.ts";
 
 /** A minimal fake of T3's Streamable-HTTP MCP endpoint: initialize, tools/list, tools/call. */
 async function fakeT3(threads: unknown) {
@@ -46,7 +46,8 @@ async function fakeT3(threads: unknown) {
 					{ name: "t3_queue_cancel", inputSchema: { type: "object", properties: { threadId: { type: "string" }, queuedRunId: { type: "string" } } } },
 					{ name: "t3_project_read", inputSchema: { type: "object", properties: { projectId: { type: "string" } } } },
 						{ name: "t3_project_create", inputSchema: { type: "object", properties: { title: { type: "string" } } } },
-						{ name: "orchestrator_capabilities", inputSchema: { type: "object", properties: {} } },
+						{ name: "orchestrator_capabilities", inputSchema: { type: "object", properties: { environmentId: { type: "string" } } } },
+						{ name: "t3_environment_links", inputSchema: { type: "object", properties: {} } },
 						{ name: "schedule_task", inputSchema: { type: "object", properties: { prompt: { type: "string" }, schedule: { type: "object" } } } },
 					],
 				});
@@ -58,6 +59,10 @@ async function fakeT3(threads: unknown) {
 				if (rpc.params?.name === "t3_thread_wait") return reply({ structuredContent: { status: "completed", timedOut: false } });
 				if (rpc.params?.name === "t3_thread_interrupt") return reply({ structuredContent: { ok: true } });
 			if (rpc.params?.name === "t3_project_read") return reply({ structuredContent: { id: "proj-span", title: "span" } });
+			if (rpc.params?.name === "t3_environment_links")
+				return reply({ structuredContent: { environmentId: "env-local", links: [{ environmentId: "env-mm1", label: "mm1", status: "reachable" }] } });
+			if (rpc.params?.name === "orchestrator_capabilities")
+				return reply({ structuredContent: { providers: [{ providerInstanceId: "codex", models: [{ id: "gpt-6.3-astra", favorite: true }], constraints: [] }] } });
 			if (rpc.params?.name === "t3_thread_search") return reply({ structuredContent: { threads: [{ id: "th-1" }] } });
 			if (["t3_thread_update", "t3_queue_edit", "t3_queue_cancel"].includes(rpc.params?.name ?? "")) return reply({ structuredContent: { ok: true } });
 				if (rpc.params?.name === "t3_thread_read")
@@ -309,6 +314,68 @@ test("default T3 job model selection uses antigravity + gemini-4-neon (high) and
 			model: "gemini-4-neon",
 			options: { thought_level: "high" },
 		});
+	} finally {
+		await fake.close();
+	}
+});
+
+test("parseCapabilities and resolveJobModel validate providers, resolve bare names, and report constraints", () => {
+	const providers = parseCapabilities({
+		providers: [
+			{ providerInstanceId: "codex", driverKind: "codex", displayName: "Codex", models: [{ id: "gpt-6.2-sol" }, { id: "gpt-6.3-astra", favorite: true }], constraints: [] },
+			{ providerInstanceId: "claudeAgent", driverKind: "claudeAgent", displayName: "Claude", models: [{ id: "claude-opus-5-5", favorite: true }], constraints: [] },
+			{ providerInstanceId: "antigravity", driverKind: "antigravity", displayName: "Antigravity", models: [], constraints: ["Provider is not authenticated."] },
+			{ providerInstanceId: "kiro", driverKind: "kiro", displayName: "Kiro", models: [{ id: "default" }], constraints: ["Provider instance is disabled."] },
+			{ providerInstanceId: "pi", driverKind: "pi", displayName: "Pi", models: [{ id: "pc1/inkling-2-mini", favorite: true }], constraints: [] },
+		],
+	});
+	assert.deepEqual(resolveJobModel("codex", providers, "mm1"), {
+		model: "codex/gpt-6.3-astra",
+		selection: { instanceId: "codex", model: "gpt-6.3-astra" },
+	});
+	assert.deepEqual(resolveJobModel("claude/claude-opus-5-5", providers, "mm1"), {
+		model: "claudeAgent/claude-opus-5-5",
+		selection: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: { effort: "high" } },
+	});
+	assert.deepEqual(resolveJobModel("pc1/inkling-2-mini", providers, "mm1"), {
+		model: "pi/pc1/inkling-2-mini",
+		selection: { instanceId: "pi", model: "pc1/inkling-2-mini" },
+	});
+	assert.throws(() => resolveJobModel("antigravity/gemini-4-neon", providers, "mm1"), /Provider is not authenticated.*codex \(gpt-6\.3-astra/);
+	assert.throws(() => resolveJobModel("gemini-4-neon", providers, "mm1"), /Provider is not authenticated/);
+	assert.throws(() => resolveJobModel("kiro", providers, "mm1"), /Provider instance is disabled/);
+	assert.throws(() => resolveJobModel("codex/glt-astra-6.3", providers, "mm1"), /Unknown model "glt-astra-6\.3" for codex on mm1.*gpt-6\.3-astra/);
+	// Empty capabilities fall back cleanly.
+	assert.deepEqual(resolveJobModel("antigravity/gemini-4-neon", [], "mm1"), {
+		model: "antigravity/gemini-4-neon",
+		selection: { instanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "high" } },
+	});
+});
+
+test("t3_capabilities and t3_get_thread forward remote machine environmentId and activity view", async (t) => {
+	const fake = await fakeT3({ threads: [] });
+	const dir = mkdtempSync(join(tmpdir(), "pclaw-t3-remote-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const storeFile = join(dir, "t3.json");
+	saveT3Store(storeFile, { accessToken: "test-token" });
+	try {
+		const ext = t3Extension({
+			t3Url: fake.url,
+			storeFile,
+			redirectUri: "http://127.0.0.1:7421/t3/callback",
+			allowSend: true,
+			pollMs: 60_000,
+			timeZone: "UTC",
+		});
+		const capsTool = ext.tools?.find((tool) => tool.name === "t3_capabilities");
+		const getTool = ext.tools?.find((tool) => tool.name === "t3_get_thread");
+		assert.ok(capsTool !== undefined && getTool !== undefined);
+
+		await capsTool.execute({ machine: "mm1" } as never, {} as never, context);
+		assert.deepEqual(fake.calls.at(-1), { name: "orchestrator_capabilities", args: { environmentId: "env-mm1" } });
+
+		await getTool.execute({ threadId: "th-1", machine: "mm1", view: "activity" } as never, {} as never, context);
+		assert.deepEqual(fake.calls.at(-1), { name: "t3_thread_read", args: { threadId: "th-1", environmentId: "env-mm1", view: "activity" } });
 	} finally {
 		await fake.close();
 	}
