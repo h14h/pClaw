@@ -203,6 +203,7 @@ function disabledJobs(
 		startKeeper: () => ({ stop() {}, tick: async () => undefined }),
 		openSession: async () => undefined,
 		workerReporting: async () => undefined,
+		activeJobsFor: async () => [],
 		backend: noopBackend,
 	};
 }
@@ -411,6 +412,7 @@ export async function openAgent(
 			...(t3Enabled
 				? {
 						session: async (worker, ctx) => sessions.current?.openSession(worker, ctx),
+						activeJobs: async (conversationId, ctx) => (await sessions.current?.activeJobsFor(conversationId, ctx)) ?? [],
 					}
 				: {}),
 			reporting: async (worker, ctx) => {

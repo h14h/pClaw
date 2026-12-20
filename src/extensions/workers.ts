@@ -319,7 +319,7 @@ async function runAntigravity(
 	if (!command) return { ok: false, output: "No isolated Antigravity launcher configured." };
 	const skills = options.skills.filter((dir) => dir !== PAGE_SKILL && existsSync(join(dir, "SKILL.md")));
 	const references = [...skills, ...(options.allowPages ? ["/opt/pages/skills/page"] : [])].map((dir) => dir + "/SKILL.md");
-	const preamble = `${readFileSync(options.promptFile, "utf8")}\nUse search_web for search. To verify sources, use the pclaw MCP read_page tool with the public HTTPS URL. You run in an isolated container without host access, systemd, sudo, or terminal networking. Never request unsandboxed execution (BypassSandbox): it is denied in non-interactive runs and cancels the turn. If the brief needs host services, sudo, or machine commands, stop and report that immediately and tell pclaw to run it with start_job (background: true) on the host machine instead. If a public site blocks read_page with HTTP 403 / bot protection or requires interactive store selection or a real desktop browser, stop immediately and tell pclaw to retry with start_job (machine: "mm1", model: "codex", background: true) driving real Google Chrome via codex-cua instead of guessing or sending the user to check manually.\n${references.length ? "Read the appropriate skill before using it: " + references.join(", ") : ""}\n\n`;
+	const preamble = `${readFileSync(options.promptFile, "utf8")}\nUse search_web for search. To verify sources, use the pclaw MCP read_page tool with the public HTTPS URL. You run in an isolated container without host access, systemd, sudo, or terminal networking. Never request unsandboxed execution (BypassSandbox): it is denied in non-interactive runs and cancels the turn. If the brief needs host services, sudo, or machine commands, stop and report that immediately and tell pclaw to run it with start_job (background: true) on the host machine instead. If a public site blocks read_page with HTTP 403 / bot protection or requires interactive store selection or a real desktop browser, stop immediately and tell pclaw to retry with start_job (machine: "mm1", model: "codex", background: true) driving real Google Chrome via the codex-cua MCP server (mcp__codex-cua__js + mcp__codex-cua__release, not cua_repl.js or preview_*) instead of guessing or sending the user to check manually.\n${references.length ? "Read the appropriate skill before using it: " + references.join(", ") : ""}\n\n`;
 	const { sessionDir, timeoutMs, cwd } = options;
 	const result = await runNeon({ sessionDir, sessionId, message, signal, onHandle, timeoutMs }, (turn) =>
 		antigravityTurn(turn, {
@@ -463,9 +463,15 @@ export const CLOSE_HINT =
 	"and outcome (don't default to 👍; never use a positive reaction on bad, missing, or failed results) to close it " +
 	"while you reply.)";
 
-export function reportMessage(name: string, result: WorkerResult, hint = false): string {
-	const report = `<worker-report worker="${name}" status="${result.ok ? "done" : "failed"}">\n${result.output}\n</worker-report>`;
-	return hint ? `${report}\n${CLOSE_HINT}` : report;
+export function reportMessage(name: string, result: WorkerResult, hint = false, activeJobs: string[] = []): string {
+	const parts = [`<worker-report worker="${name}" status="${result.ok ? "done" : "failed"}">\n${result.output}\n</worker-report>`];
+	if (activeJobs.length > 0) {
+		parts.push(
+			`(Already running in this conversation:\n${activeJobs.map((line) => `- ${line}`).join("\n")}\nIf this report is for the same request, steer that job with \`message_job\` or let it finish instead of starting a duplicate \`start_job\`.)`,
+		);
+	}
+	if (hint) parts.push(CLOSE_HINT);
+	return parts.join("\n");
 }
 
 /** `ask` is the person's message that asked for this run, which carries its status reaction. */
@@ -481,6 +487,8 @@ export type WorkerHooks = {
 	session?: (worker: { name: string; brief: string; sessionId: string; conversationId: ConversationId; ask?: string }, context: Context) => Promise<Conversation | undefined>;
 	/** A run ended and its report is about to go in. */
 	reporting?: (worker: { name: string; sessionId: string; conversationId: ConversationId; ok: boolean }, context: Context) => Promise<void>;
+	/** Active T3 jobs already running in this conversation (surfaced on worker reports to prevent duplicate escalations). */
+	activeJobs?: (conversationId: ConversationId, context: Context) => Promise<string[]>;
 	/** Read live transcript items for a worker session (for rich `list_workers` progress). */
 	workerItems?: (sessionId: string) => WorkerItem[];
 	/** Resolve the sandbox and sessionDir for a conversation (per-user isolation + local/ssh execution). */
@@ -562,11 +570,18 @@ export function workersExtension(options: WorkerOptions, harness: { current?: Ha
 				await hooks.reporting
 					?.({ name: task.input.name, sessionId: task.input.sessionId, conversationId: runtime.conversationId, ok }, context)
 					.catch((error: unknown) => console.error(`[pclaw] worker report ${task.input.name}`, error));
+				const activeJobs =
+					(await hooks.activeJobs
+						?.(runtime.conversationId, context)
+						.catch((error: unknown) => {
+							console.error(`[pclaw] worker activeJobs ${task.input.name}`, error);
+							return [] as string[];
+						})) ?? [];
 				const conversation = await runtime.conversation(runtime.conversationId, context);
 				await conversation?.submit(
 					{
 						type: "input",
-						content: reportMessage(task.input.name, { ok, output }, ask !== undefined),
+						content: reportMessage(task.input.name, { ok, output }, ask !== undefined, activeJobs),
 						whenBusy: "followUp",
 						requestId,
 					},

@@ -419,6 +419,27 @@ export function workerActivitySince(items: WorkerItem[], position = 0, pendingTo
 	return { fresh, pending };
 }
 
+/** Concise activity lines from a T3 thread's `activity` view when a turn hasn't emitted assistant text yet. */
+export function describeThreadActivity(items: ThreadItem[]): string {
+	return items
+		.flatMap((item) => {
+			if (item.type === "user_message") return [];
+			if (item.type === "assistant_message" && item.text?.trim()) return [`said: ${item.text.replace(SECRETS, "[hidden]").slice(0, 600)}`];
+			const title = item.title?.trim();
+			const body = item.text?.trim();
+			if (!title && !body) return [];
+			if (item.type === "error") {
+				const detail = title && body && !body.startsWith(title) ? `${title}: ${body}` : (body || title)!;
+				return [`error: ${detail.replace(SECRETS, "[hidden]").slice(0, 400)}`];
+			}
+			const label = (title ?? item.type).replace(SECRETS, "[hidden]").slice(0, 160);
+			const state = item.status === "failed" ? "failed" : item.status === "completed" ? "ran" : "running";
+			return [`${state}: ${label}`];
+		})
+		.join("\n")
+		.slice(-3_000);
+}
+
 /** What a worker did, as plain lines for the model that writes updates. */
 export function describeActivity(items: WorkerItem[]): string {
 	return items
@@ -563,7 +584,7 @@ export function createJobs(options: JobsOptions) {
 		await refreshCard(job);
 		const reaction = REACTION[job.state];
 		if (reaction !== undefined) await setAskReaction(job, reaction, context);
-		if (job.background === true && (job.state === "done" || job.state === "idle")) {
+		if (job.background === true && (job.state === "done" || job.state === "idle" || job.state === "failed")) {
 			await backend.settle(job.threadId, job.environmentId).catch((error: unknown) => console.error(`[pclaw] couldn't settle ${job.id}`, error));
 		}
 		console.log(`[pclaw] job ${job.id} turn ended: ${view.status}, card ${job.state}, ${shown === undefined ? "no hint shown" : "hint shown"}`);
@@ -631,18 +652,26 @@ export function createJobs(options: JobsOptions) {
 		decisions.record({ type: "progress", id, job: job.id, arm: decided?.arm ?? "none", milestone: decided === undefined ? undefined : yes(decided.answers.milestone), posted });
 	}
 
-	/** Mid-turn in T3: keep the card honest, with no wakeup. */
+	/** Mid-turn in T3: keep the card honest, with no wakeup. Falls back to `activity` when tools run without commentary. */
 	async function refreshRunning(job: Job): Promise<void> {
-		const { items, position } = await backend.read(job.threadId, job.environmentId, job.position ?? 0);
+		const from = job.position ?? 0;
+		const { items, position } = await backend.read(job.threadId, job.environmentId, from);
 		const { lastMessage } = readItems(items);
-		job.position = position;
 		job.cardRefreshedAt = Date.now();
-		if (lastMessage === undefined) {
+		if (lastMessage !== undefined) {
+			job.position = position;
+			job.lastMessage = tail(lastMessage, 6_000);
+			await noteProgress(job, tail(lastMessage, 3_000));
+			return;
+		}
+		const activityRead = await backend.read(job.threadId, job.environmentId, from, "activity").catch(() => undefined);
+		job.position = Math.max(position, activityRead?.position ?? from);
+		const activity = activityRead === undefined ? "" : describeThreadActivity(activityRead.items);
+		if (activity === "") {
 			store.put(job);
 			return;
 		}
-		job.lastMessage = tail(lastMessage, 6_000);
-		await noteProgress(job, tail(lastMessage, 3_000));
+		await noteProgress(job, activity);
 	}
 
 	/** A worker in a channel. The worker's own record says whether it's running, so a restart can't strand this. */
@@ -1155,5 +1184,22 @@ export function createJobs(options: JobsOptions) {
 		],
 	});
 
-	return { extension, store, surface, decisions, guideMessage, delivery, stop, startKeeper, openSession, workerReporting, backend };
+	/** Active non-worker T3 jobs running in `conversationId` (so a worker report doesn't spawn a duplicate). */
+	async function activeJobsFor(conversationId: ConversationId, context: Context): Promise<string[]> {
+		const routes = (await harness.current?.snapshot(Routes, context))?.conversations ?? {};
+		const address = Object.keys(routes).find((each) => routes[each] === conversationId);
+		if (address === undefined) return [];
+		const threadId = address.startsWith("discord:thread:") ? address.slice("discord:thread:".length) : undefined;
+		return store
+			.active()
+			.filter(
+				(job) =>
+					job.worker === undefined &&
+					(job.state === "working" || job.state === "waiting" || job.state === "needs_you") &&
+					(job.origin === address || (threadId !== undefined && job.discordThreadId === threadId)),
+			)
+			.map((job) => `${job.id} [${job.state}] on ${job.machine}: ${job.title} (${job.status})`);
+	}
+
+	return { extension, store, surface, decisions, guideMessage, delivery, stop, startKeeper, openSession, workerReporting, activeJobsFor, backend };
 }

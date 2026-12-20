@@ -60,6 +60,7 @@ function fakeBackend() {
 	const state = {
 		view: running,
 		items: [{ type: "assistant_message", text: "Should the map use tiles or a heightmap?" }] as ThreadItem[],
+		activityItems: undefined as ThreadItem[] | undefined,
 		launched: [] as Record<string, unknown>[],
 		sent: [] as string[],
 		interrupted: 0,
@@ -76,7 +77,10 @@ function fakeBackend() {
 			return { threadId: "t3-thread" };
 		},
 		peek: async () => state.view,
-		read: async (_thread, _env, from) => ({ items: state.items, position: from + state.items.length }),
+		read: async (_thread, _env, from, view) => {
+			const items = view === "activity" && state.activityItems !== undefined ? state.activityItems : state.items;
+			return { items, position: from + items.length };
+		},
 		pending: async () => [],
 		send: async (_thread, _env, message) => void state.sent.push(message),
 		interrupt: async () => void state.interrupted++,
@@ -950,6 +954,65 @@ test("guideMessage skips in_job for finished workers and failed jobs, and includ
 		assert.equal(asked.at(-1)!.questions.includes("in_job"), true);
 		assert.equal(asked.at(-1)!.state.job_state, "working");
 		assert.match(lHint ?? "", /message_job/);
+	} finally {
+		await close();
+	}
+});
+
+test("refreshRunning falls back to activity view for tool-only T3 progress", async () => {
+	const parts = setup("tool-progress", { milestone: noul(0.8) });
+	const { state, backend } = fakeBackend();
+	const seen: ModelContext[] = [];
+	parts.faux.setResponses([
+		start({ title: "mm1 browser", brief: "Check Mariano's.", machine: "mm1", background: true }),
+		(request) => {
+			seen.push(request);
+			return fauxAssistantMessage(JSON.stringify({ status: "Checking South Loop pickup in Chrome", message: "checking mariano's south loop in chrome now." }));
+		},
+	]);
+	const { conversation, notes, keeper, idle, close } = await open("tool-progress", parts, backend, 0);
+	try {
+		await conversation.submit({ type: "input", content: "check marianos", requestId: "discord:9" }, context);
+		await idle();
+		// Running turn with tool activity only (no assistant_message in messages view).
+		state.view = { status: "running", activeRunId: "r1", latestRunId: "r1", pendingRequestCount: 0, runCount: 1, itemCount: 5, settled: false };
+		state.items = [];
+		state.activityItems = [
+			{ type: "dynamic_tool", status: "completed", title: "Checking Google Chrome" },
+			{ type: "dynamic_tool", status: "completed", title: "Locating Mariano's pickup selector" },
+		];
+		await keeper.tick();
+		assert.equal(seen.length, 1);
+		assert.match(lastMessage(seen[0]!), /Locating Mariano's pickup selector/);
+		assert.equal(parts.store.all()[0]!.status, "Checking South Loop pickup in Chrome");
+		assert.deepEqual(notes, ["on it", "checking mariano's south loop in chrome now."]);
+	} finally {
+		await close();
+	}
+});
+
+test("failed background jobs auto-settle and activeJobsFor reports live jobs in the same conversation", async () => {
+	const parts = setup("bg-fail", { job_complete: noul(0.1), needs_owner: noul(0.1), blocked: noul(0.1), procedural: noul(0.1), ping: noul(0.1) });
+	const { state, backend } = fakeBackend();
+	parts.faux.setResponses([
+		start({ title: "bg check", brief: "Check site.", machine: "mm1", background: true }),
+		fauxAssistantMessage(JSON.stringify({ state: "blocked", line: "Provider errored." })),
+		fauxAssistantMessage("that failed on mm1."),
+	]);
+	const { agent, conversation, keeper, idle, close } = await open("bg-fail", parts, backend);
+	try {
+		await conversation.submit({ type: "input", content: "check site", requestId: "discord:9" }, context);
+		await idle();
+		const activeBefore = await agent.jobs.activeJobsFor(conversation.id, context);
+		assert.equal(activeBefore.length, 1);
+		assert.match(activeBefore[0]!, /bg check/);
+
+		state.view = { status: "failed", activeRunId: null, latestRunId: "r1", pendingRequestCount: 0, runCount: 1, itemCount: 2, settled: false };
+		state.activityItems = [{ type: "error", title: "Run failed", text: "Model crashed" }];
+		await keeper.tick();
+		await idle();
+		assert.equal(state.settled, 1, "failed background job should auto-settle after pclaw reads the error");
+		assert.equal((await agent.jobs.activeJobsFor(conversation.id, context)).length, 0);
 	} finally {
 		await close();
 	}
