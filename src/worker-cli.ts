@@ -9,6 +9,7 @@
  *
  * Keys and choices come from the environment pclaw starts the worker with.
  */
+import { callGoogleSocket } from "./google-worker-mcp.ts";
 import { publishPage } from "./pages.ts";
 import { chosenService, findInPage, formatSearch, pageWindow, readPage, search } from "./search.ts";
 
@@ -45,14 +46,34 @@ async function main(): Promise<string> {
 		});
 		return `Published: ${url}`;
 	}
-	throw new Error('usage: worker-cli.ts search "<query>" [--max N] | read <url> [--find words] [--offset N] | publish <slug>');
+	if (command === "google") {
+		const sockPath = process.env.PCLAW_GOOGLE_SOCK;
+		if (!sockPath) throw new Error("Google Workspace is not configured for this worker.");
+		if (target === undefined || target === "--list" || target === "list") {
+			const res = await callGoogleSocket(sockPath, "tools/list");
+			const tools = Array.isArray(res.tools) ? (res.tools as { name: string; description?: string; inputSchema?: unknown }[]) : [];
+			return tools.map((t) => `- ${t.name}: ${t.description ?? ""}`).join("\n");
+		}
+		const rawArgs = rest[0] ?? "{}";
+		const parsedArgs = JSON.parse(rawArgs) as Record<string, unknown>;
+		const res = await callGoogleSocket(sockPath, "tools/call", { name: target, arguments: parsedArgs });
+		const content = Array.isArray(res.content) ? (res.content as { text?: string }[]) : [];
+		const out = content.map((part) => part.text ?? "").join("\n");
+		if (res.isError === true) throw new Error(out || "Google tool call failed.");
+		return out || "(empty)";
+	}
+	throw new Error('usage: worker-cli.ts search "<query>" [--max N] | read <url> [--find words] [--offset N] | publish <slug> | google [--list | <tool> \'<json>\']');
 }
 
 main().then(
 	(text) => console.log(text),
 	(error: unknown) => {
-		const use = command === "read" ? "pages" : "search";
-		console.error((error instanceof Error ? error.message : String(error)) + (command === "publish" ? "" : via(chosenService(use))));
+		if (command === "publish" || command === "google") {
+			console.error(error instanceof Error ? error.message : String(error));
+		} else {
+			const use = command === "read" ? "pages" : "search";
+			console.error((error instanceof Error ? error.message : String(error)) + via(chosenService(use)));
+		}
 		process.exit(1);
 	},
 );

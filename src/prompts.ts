@@ -16,6 +16,7 @@ function here(name: string): string {
 export type PromptFeatureFlags = {
 	allowT3?: boolean;
 	allowPages?: boolean;
+	allowGoogle?: boolean;
 	/** Active channel ("telegram", "discord", etc.), for stripping channel-specific instructions. */
 	channel?: string;
 };
@@ -141,6 +142,12 @@ export function filterFrontPrompt(text: string, flags: PromptFeatureFlags = {}):
 			.replace(/\n## Pages\n[\s\S]*?(?=\n## |$)/g, "")
 			.replace(/ For reports, comparisons, guides, explainers, itineraries, checklists, or interactive tools, tell worker build page \(not `\.md` file unless user asks raw markdown\)\./g, "")
 			.replace(/ Worker finishes and reports built page `slug`\? Call `publish_page` with `slug`, then share live clickable link\. Never invent or guess URL before `publish_page` succeeds\./g, "");
+	}
+	if (flags.allowGoogle === true) {
+		out = out.replace(
+			/You can't send email or texts, touch their calendar, post anywhere outside this chat, log in to websites, or buy or book anything\./g,
+			"You can read and draft in their Gmail, work in their Calendar, Drive, and Sheets, but you can't send email or texts, post anywhere outside this chat, log in to websites, or buy or book anything.",
+		);
 	}
 	return out.replace(/\n{3,}/g, "\n\n").trim();
 }

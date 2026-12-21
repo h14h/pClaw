@@ -66,6 +66,7 @@ export function musePreamble(options: {
 	cliFile: string;
 	skills: string[];
 	allowPages?: boolean;
+	allowGoogle?: boolean;
 	remote?: boolean;
 	/** The local workspace, where images are saved. */
 	cwd?: string;
@@ -108,6 +109,11 @@ export function musePreamble(options: {
 		`- search: \`${cli} search "<query>" [--max 5]\``,
 		`- read_page: \`${cli} read <url> [--find "a few words"] [--offset 8000]\``,
 		...(allowPages ? [`\`publish_page\` is a command: \`${cli} publish <slug>\`, run from this directory.`] : []),
+		...(options.allowGoogle === true
+			? [
+					`Google Workspace (Gmail, Calendar, Drive, Sheets) is available via \`${cli} google --list\` and \`${cli} google <tool_name> '<json_args>'\` (downloads attachments/PDFs into this workspace and attaches local files to Gmail drafts; never sends emails).`,
+				]
+			: []),
 		"Don't schedule anything (no cron jobs or reminders): pclaw handles follow-ups.",
 		...(skills === "" ? [] : ["Skills: when a job matches one, read its SKILL.md first and follow it.", skills]),
 		imageContract(options.cwd ?? "."),

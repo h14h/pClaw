@@ -22,6 +22,7 @@ import { type Config, isPagesEnabled, isT3Enabled, paths, resolvePagesDir } from
 import { episodesExtension } from "./extensions/episodes.ts";
 import { filesExtension, FileSenders } from "./extensions/files.ts";
 import { addFollowUp, followUpsExtension, nextWeekday, type TimeZoneResolver } from "./extensions/follow-ups.ts";
+import { googleExtension } from "./extensions/google.ts";
 import { memoryExtension } from "./extensions/memory.ts";
 import { pagesExtension } from "./extensions/pages.ts";
 import { quickSearchExtension } from "./extensions/quick-search.ts";
@@ -32,6 +33,7 @@ import { crossClientHint, formattingExtension, soulExtension } from "./extension
 import { createJobs, type GuideInput, JobStore, type Jobs, t3Backend } from "./extensions/jobs.ts";
 import { type McpApps, mcpApps } from "./extensions/mcp.ts";
 import { t3Extension } from "./extensions/t3.ts";
+import { GoogleWorkspaceClient } from "./google.ts";
 import {
 	type Decisions,
 	decisionClient,
@@ -60,6 +62,8 @@ export type Agent = {
 	jobs: Jobs;
 	/** Apps the owner connects (config.mcpServers). Absent without any, and in multi-user mode. */
 	apps?: McpApps;
+	/** Owner's Google Workspace client (config.googleWorkspace). Absent when unconfigured or in multi-user mode. */
+	google?: GoogleWorkspaceClient;
 	/** Whether T3 / Jobs are enabled for this agent. */
 	t3Enabled: boolean;
 	/** Canonical multi-user registry (`users.enabled === false` in single-owner mode). */
@@ -226,6 +230,8 @@ export async function openAgent(
 		workerItems?: (sessionId: string) => WorkerItem[];
 		/** Override home directory for per-user storage in tests. */
 		homeDir?: string;
+		/** Stand-in Google Workspace client for tests. */
+		google?: GoogleWorkspaceClient;
 		users?: UserRegistry;
 		sandboxes?: SandboxManager;
 		sshCommand?: string;
@@ -283,8 +289,28 @@ export async function openAgent(
 			(!users.enabled || users.all().some((user) => (user.sandbox?.type ?? "local") !== "ssh"))) ||
 		hasRemotePagesUsers;
 
+	const google =
+		users.enabled
+			? undefined
+			: (options.google ??
+				(config.googleWorkspace === undefined
+					? undefined
+					: new GoogleWorkspaceClient({
+							clientId: config.googleWorkspace.clientId,
+							clientSecret: config.googleWorkspace.clientSecret,
+							redirectUri: config.googleWorkspace.redirectUri ?? `http://localhost:${config.dashboardPort}/google/callback`,
+							file: options.homeDir === undefined ? paths.googleAuth : join(options.homeDir, "google.json"),
+							...(config.googleWorkspace.loginHint === undefined ? {} : { loginHint: config.googleWorkspace.loginHint }),
+							...(config.googleWorkspace.scopes === undefined ? {} : { scopes: config.googleWorkspace.scopes }),
+						})));
+	const googleExt = google === undefined ? undefined : googleExtension({ config, client: google });
+
 	const workers = options.workers ?? workerOptions(config, paths, promptResolver);
 	if (users.enabled) workers.models = models;
+	if (google !== undefined) {
+		workers.google = google;
+		workers.googleConnectUrl = googleExt?.connectUrl;
+	}
 	prepareWorkspace(workers);
 	const sandboxes =
 		options.sandboxes ??
@@ -350,7 +376,8 @@ export async function openAgent(
 	) => {
 		const addr = await addressOf(read, conversationId, ctx);
 		const resolved = sandboxes.forAddress(addr);
-		return { allowT3: t3Enabled, allowPages: resolved.allowPages };
+		const allowGoogle = google !== undefined && google.connected && googleExt?.isOwnerDm(addr) === true;
+		return { allowT3: t3Enabled, allowPages: resolved.allowPages, ...(allowGoogle ? { allowGoogle: true } : {}) };
 	};
 	registerDefault(
 		soulExtension({
@@ -439,7 +466,8 @@ export async function openAgent(
 			resolveSandbox: async (read, conversationId, ctx) => {
 				const addr = await addressOf(read, conversationId, ctx);
 				const resolved = sandboxes.forAddress(addr);
-				return { sandbox: resolved.sandbox, sessionDir: resolved.sessionDir };
+				const allowGoogle = google !== undefined && googleExt?.isOwnerDm(addr) === true;
+				return { sandbox: resolved.sandbox, sessionDir: resolved.sessionDir, ...(allowGoogle ? { allowGoogle: true } : {}) };
 			},
 		}),
 	);
@@ -565,8 +593,9 @@ export async function openAgent(
 				});
 	const appsExtension = apps?.extension();
 	if (appsExtension !== undefined) registry.install(appsExtension);
+	if (googleExt !== undefined) registry.install(googleExt.extension);
 
-	if (hasDeferredTools || apps !== undefined) registerDefault(createToolSearchExtension());
+	if (hasDeferredTools || apps !== undefined || googleExt !== undefined) registerDefault(createToolSearchExtension());
 
 	// Opt-in per-channel extensions (e.g. future `matrix` client tools) live in the registry but are only attached
 	// to matching channel conversations via `channelAgentChange(address)`.
@@ -609,6 +638,7 @@ export async function openAgent(
 		const addedExtensions = [
 			...((channel === undefined ? undefined : channelExtMap.get(channel)) ?? []),
 			...(appsExtension !== undefined && apps?.isOwnerDm(address) === true ? [appsExtension] : []),
+			...(googleExt !== undefined && googleExt.isOwnerDm(address) === true ? [googleExt.extension] : []),
 		];
 		return {
 			...(removedTools.length > 0 ? { tools: { remove: removedTools } } : {}),
@@ -623,7 +653,7 @@ export async function openAgent(
 			models,
 			registry,
 			settings: {
-				...(channelExtMap.size > 0 || apps !== undefined ? { extensions: defaultExtensions } : {}),
+				...(channelExtMap.size > 0 || apps !== undefined || googleExt !== undefined ? { extensions: defaultExtensions } : {}),
 				retry: { maxRetries: 3, ...(options.retryDelayMs === undefined ? {} : { baseDelayMs: options.retryDelayMs }) },
 				toolExecution: "parallel",
 				compaction: { keepRecentTokens: config.keepRecentTokens },
@@ -750,6 +780,7 @@ export async function openAgent(
 		harness,
 		jobs,
 		...(apps === undefined ? {} : { apps }),
+		...(google === undefined ? {} : { google }),
 		t3Enabled,
 		users,
 		sandboxes,

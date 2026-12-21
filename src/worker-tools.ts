@@ -2,7 +2,8 @@
  * Tools pclaw gives its pi workers, loaded with `pi -e`. Replaces the search extensions in the owner's own pi setup,
  * which run every search through a Grok request and send one question to several search tools at once.
  */
-import { num, obj, opt, str } from "@earendil-works/pi-schema";
+import { num, obj, opt, str, unknown } from "@earendil-works/pi-schema";
+import { callGoogleSocket } from "./google-worker-mcp.ts";
 import { publishPage } from "./pages.ts";
 import { chosenService, findInPage, formatSearch, pageWindow, readPage, search } from "./search.ts";
 
@@ -81,6 +82,37 @@ export default function (pi: ToolApi) {
 					...(process.env.PCLAW_PAGE_PUBLISHER ? { publisher: process.env.PCLAW_PAGE_PUBLISHER } : {}),
 				});
 				return text(`Published: ${url}`);
+			},
+		});
+	}
+	if (process.env.PCLAW_GOOGLE_SOCK) {
+		const sockPath = process.env.PCLAW_GOOGLE_SOCK;
+		pi.registerTool({
+			name: "google_workspace",
+			label: "Google Workspace",
+			description:
+				"Call Google Workspace tools (Gmail, Calendar, Drive, Sheets) over pclaw's host bridge. Pass tool=\"list\" to inspect available tool names and schemas, or pass a tool name (e.g. google_calendar_events, google_gmail_search, google_gmail_download_attachment, google_drive_download, google_sheets_read, google_gmail_create_draft) with an arguments object.",
+			parameters: obj(
+				{
+					tool: str({ description: '"list" to list all tools and schemas, or a google_* tool name.' }),
+					arguments: opt(unknown({ description: "JSON object of arguments for the tool." })),
+				},
+				{ open: true },
+			),
+			async execute(_id, params: { tool: string; arguments?: unknown }) {
+				if (params.tool === "list") {
+					const res = await callGoogleSocket(sockPath, "tools/list");
+					return text(JSON.stringify(res.tools ?? [], null, 2));
+				}
+				const args =
+					typeof params.arguments === "object" && params.arguments !== null && !Array.isArray(params.arguments)
+						? (params.arguments as Record<string, unknown>)
+						: {};
+				const res = await callGoogleSocket(sockPath, "tools/call", { name: params.tool, arguments: args });
+				const content = Array.isArray(res.content) ? (res.content as { text?: string }[]) : [];
+				const out = content.map((part) => part.text ?? "").join("\n") || "(empty)";
+				if (res.isError === true) throw new Error(out);
+				return text(out);
 			},
 		});
 	}

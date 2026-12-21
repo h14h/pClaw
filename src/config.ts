@@ -30,6 +30,8 @@ export const paths = {
 	t3Auth: join(home, "t3.json"),
 	/** Sign-ins for connected apps, one file each. 0600, never shown to models. */
 	mcp: join(home, "mcp"),
+	/** Google Workspace OAuth tokens (Gmail, Calendar, Drive, Sheets). 0600, never shown to models. */
+	googleAuth: join(home, "google.json"),
 	/** Jobs and where they stand. */
 	jobs: join(home, "jobs.json"),
 	/** Every decision-model call, what was shown, and what happened next. See docs/decision-evals.md. */
@@ -84,6 +86,19 @@ export type McpServerConfig = {
 	edit?: "monarch";
 	/** Tools to offer even though the server doesn't mark them read-only. Check what they do first. */
 	allowTools?: string[];
+};
+
+export type GoogleWorkspaceConfig = {
+	/** OAuth 2.0 Client ID from your GCP project (Internal app in your Google Workspace org). */
+	clientId: string;
+	/** OAuth 2.0 Client Secret from your GCP project. */
+	clientSecret: string;
+	/** Optional Workspace email hint shown on the Google consent screen (e.g. contact@henrynelsonfirth.com). */
+	loginHint?: string;
+	/** Optional OAuth redirect URI (defaults to `http://localhost:<dashboardPort>/google/callback`). */
+	redirectUri?: string;
+	/** Optional custom OAuth scopes. Defaults to Gmail (modify), Calendar, Drive, Sheets, and userinfo.email. */
+	scopes?: string[];
 };
 
 export type SessionResetClientConfig = {
@@ -244,6 +259,11 @@ export type Config = {
 	 * available in the owner's own DMs, and only for tools that can't change anything. Ignored in multi-user mode.
 	 */
 	mcpServers?: Record<string, McpServerConfig>;
+	/**
+	 * Owner's Google Workspace connection (Gmail, Calendar, Drive, Sheets). Single-owner mode only (ignored when
+	 * `users` is configured); tokens stay in `~/.pclaw/google.json` (0600) and never enter a model's context.
+	 */
+	googleWorkspace?: GoogleWorkspaceConfig;
 	/** The dashboard's address as the owner's browser reaches it. Defaults to t3RedirectUri's site, then this machine. */
 	dashboardUrl?: string;
 	/** Let pclaw send messages into T3 threads on the owner's behalf. Off until the owner turns it on. */
@@ -454,6 +474,19 @@ export function loadConfig(): Config {
 	};
 	const defined = Object.fromEntries(Object.entries(fromEnv).filter(([, value]) => value !== undefined));
 	const merged = { ...defaults, ...readStored(), ...readModelChoice(), ...defined };
+	const envGoogleClientId = env.PCLAW_GOOGLE_CLIENT_ID?.trim();
+	const envGoogleClientSecret = env.PCLAW_GOOGLE_CLIENT_SECRET?.trim();
+	if (envGoogleClientId && envGoogleClientSecret) {
+		const envGoogleScopes = parseListEnv(env.PCLAW_GOOGLE_SCOPES);
+		merged.googleWorkspace = {
+			...merged.googleWorkspace,
+			clientId: envGoogleClientId,
+			clientSecret: envGoogleClientSecret,
+			...(env.PCLAW_GOOGLE_LOGIN_HINT?.trim() ? { loginHint: env.PCLAW_GOOGLE_LOGIN_HINT.trim() } : {}),
+			...(env.PCLAW_GOOGLE_REDIRECT_URI?.trim() ? { redirectUri: env.PCLAW_GOOGLE_REDIRECT_URI.trim() } : {}),
+			...(envGoogleScopes && envGoogleScopes.length > 0 ? { scopes: envGoogleScopes } : {}),
+		};
+	}
 	if (merged.users !== undefined) {
 		for (const [id, user] of Object.entries(merged.users)) {
 			if (user.pagesCode !== undefined) validatePagesCode(user.pagesCode, id);

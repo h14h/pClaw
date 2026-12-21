@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { McpApp, McpApps } from "../extensions/mcp.ts";
+import type { GoogleWorkspaceClient } from "../google.ts";
 
 /**
  * Connecting an app (src/extensions/mcp.ts) from a browser: /connect/<id> starts the sign-in, and it ends either at
@@ -85,6 +86,114 @@ async function form(request: IncomingMessage): Promise<URLSearchParams | undefin
 		if (body.length > 20_000) return undefined;
 	}
 	return new URLSearchParams(body);
+}
+
+function googleConnectPage(response: ServerResponse, google: GoogleWorkspaceClient, problem?: string): void {
+	const account = google.email ? ` as <strong>${escape(google.email)}</strong>` : "";
+	const state = google.connected
+		? `<p>Connected${account}. Pinchy can use Gmail (read, label, drafts), Calendar, Drive, and Sheets in your own DMs and workers. Sending email and permanent deletes stay off. Reconnect below if it stops working.</p>
+<form method="post" action="/connect/google/disconnect"><button>Disconnect</button></form>`
+		: `<p>Connect your Google Workspace account so Pinchy (and its workers) can read Calendar, search Gmail and download attachments, read/edit Drive &amp; Sheets, export PDFs, and prepare Gmail drafts. Sending email stays off.</p>`;
+	page(
+		response,
+		problem === undefined ? 200 : 400,
+		"Connect Google Workspace",
+		`${problem === undefined ? "" : `<p role="alert"><strong>${escape(problem)}</strong></p>`}${state}
+<ol>
+<li>Sign in and approve Pinchy.
+<form method="post" action="/connect/google/start" target="_blank"><button>Open Google</button></form></li>
+<li>If your browser redirects to <code>${escape(google.redirectUri)}</code> on another machine and the page won't load, copy its whole address and paste it here.
+<form method="post" action="/connect/google/finish"><input name="address" aria-label="Address" placeholder="http://localhost…" autocomplete="off" required><button>Connect</button></form></li>
+</ol>
+<p style="font-size:.875rem;opacity:.75">Authorized redirect URI for your GCP OAuth client: <code>${escape(google.redirectUri)}</code></p>`,
+	);
+}
+
+async function finishGoogle(response: ServerResponse, google: GoogleWorkspaceClient, params: URLSearchParams): Promise<void> {
+	const code = params.get("code");
+	const state = params.get("state");
+	if (params.has("error")) throw new Error(`Google didn't approve the sign-in (${params.get("error_description") ?? params.get("error")}).`);
+	if (code === null || state === null) throw new Error("That address has no sign-in code in it. Copy the whole address from the callback page.");
+	const { email } = await google.finishSignIn(code, state);
+	const who = email ? ` (${escape(email)})` : "";
+	page(
+		response,
+		200,
+		"Google Workspace is connected",
+		`<p>Pinchy is connected to Google Workspace${who}. You can close this tab and try asking it to check your calendar or inbox.</p>`,
+	);
+}
+
+/** Answer `request` if it's about connecting Google Workspace. */
+export async function serveGoogleConnect(
+	google: GoogleWorkspaceClient | undefined,
+	dashboardPort: number,
+	request: IncomingMessage,
+	response: ServerResponse,
+): Promise<boolean> {
+	const url = new URL(request.url ?? "/", "http://x");
+	if (url.pathname === "/google/callback" && request.method === "GET") {
+		if (google === undefined) {
+			page(response, 404, "Google Workspace not configured", "<p>Add <code>googleWorkspace</code> to <code>~/.pclaw/config.json</code> and restart pclaw.</p>");
+			return true;
+		}
+		await finishGoogle(response, google, url.searchParams).catch((error: unknown) =>
+			page(response, 400, "That didn't finish", `<p>${escape(messageOf(error))}</p>`),
+		);
+		return true;
+	}
+	const match = /^\/connect\/google(?:\/(start|finish|disconnect))?$/.exec(url.pathname);
+	if (match === null) return false;
+	if (google === undefined) {
+		const redirect = `http://localhost:${dashboardPort}/google/callback`;
+		page(
+			response,
+			404,
+			"Google Workspace not configured",
+			`<p>Add a <code>googleWorkspace</code> block with your GCP OAuth client ID and secret to <code>~/.pclaw/config.json</code> and restart pclaw:</p>
+<pre style="overflow:auto;padding:.75rem;border:1px solid #8884;border-radius:6px">{
+  "googleWorkspace": {
+    "clientId": "…apps.googleusercontent.com",
+    "clientSecret": "…",
+    "loginHint": "you@yourdomain.com"
+  }
+}</pre>
+<p>Authorized redirect URI in GCP: <code>${escape(redirect)}</code></p>`,
+		);
+		return true;
+	}
+	const action = match[1];
+	if (action === undefined) {
+		if (request.method === "GET") googleConnectPage(response, google);
+		else response.writeHead(405).end();
+		return true;
+	}
+	if (request.method !== "POST") {
+		response.writeHead(303, { Location: "/connect/google" }).end();
+		return true;
+	}
+	try {
+		const fields = await form(request);
+		if (fields === undefined) {
+			response.writeHead(403, { "Content-Type": "text/plain" }).end("Cross-origin request refused.");
+			return true;
+		}
+		if (action === "start") {
+			response.writeHead(303, { Location: google.startSignIn(), "Cache-Control": "no-store" }).end();
+			return true;
+		}
+		if (action === "disconnect") {
+			google.disconnect();
+			response.writeHead(303, { Location: "/connect/google", "Cache-Control": "no-store" }).end();
+			return true;
+		}
+		const address = (fields.get("address") ?? "").trim();
+		if (!URL.canParse(address)) throw new Error("That isn't a web address. Copy the whole address from the callback page.");
+		await finishGoogle(response, google, new URL(address).searchParams);
+	} catch (error) {
+		googleConnectPage(response, google, messageOf(error));
+	}
+	return true;
 }
 
 /** Answer `request` if it's about connecting an app. */

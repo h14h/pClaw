@@ -28,6 +28,9 @@ else
   if [[ -n ${PCLAW_AGY_INBOX:-} && -d "$PCLAW_AGY_INBOX" ]]; then
     mounts+=(--ro-bind "$PCLAW_AGY_INBOX" "$PCLAW_AGY_INBOX")
   fi
+  if [[ -n ${PCLAW_AGY_GOOGLE_SOCK:-} && -S "$PCLAW_AGY_GOOGLE_SOCK" ]]; then
+    mounts+=(--bind "$PCLAW_AGY_GOOGLE_SOCK" /run/pclaw-google.sock --setenv PCLAW_GOOGLE_SOCK /run/pclaw-google.sock)
+  fi
   if [[ -n ${PAGES_BRAND:-} ]]; then
     mounts+=(--ro-bind "$repo/sites/pages" /opt/pages --setenv PAGES_BRAND "$PAGES_BRAND"
       --setenv PAGES_WORK_DIR "$work" --setenv PAGES_CODE "$PAGES_CODE"

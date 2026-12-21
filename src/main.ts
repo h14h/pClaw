@@ -261,7 +261,7 @@ async function start(): Promise<void> {
 		config.speechFallbackUrl ? (config.speechFallbackModel ?? DEFAULT_SPEECH_FALLBACK_MODEL) : undefined,
 	].filter(Boolean).join(" → ") || "off";
 	console.log(
-		`[pclaw] jobs ${agent.t3Enabled ? "on" : "off"}, users ${agent.users.enabled ? agent.users.all().length : "single-owner"}, session-reset ${sessionResetEnabled ? "on" : "off"}, decision model ${config.decisionModel ?? config.decisionUrl ?? "off"}${config.decisionFallback === false ? "" : `, fallback ${config.decisionFallbackModel ?? config.model}`}, speech ${speechSummary}`,
+		`[pclaw] jobs ${agent.t3Enabled ? "on" : "off"}, users ${agent.users.enabled ? agent.users.all().length : "single-owner"}, google ${agent.google === undefined ? "off" : agent.google.connected ? (agent.google.email ?? "connected") : "not connected (/connect/google)"}, session-reset ${sessionResetEnabled ? "on" : "off"}, decision model ${config.decisionModel ?? config.decisionUrl ?? "off"}${config.decisionFallback === false ? "" : `, fallback ${config.decisionFallbackModel ?? config.model}`}, speech ${speechSummary}`,
 	);
 
 	let stopping = false;

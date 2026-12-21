@@ -5,7 +5,7 @@
 import { lookup } from "node:dns/promises";
 import type { IncomingMessage } from "node:http";
 import { get } from "node:https";
-import { isIP } from "node:net";
+import { createConnection, isIP } from "node:net";
 import { createInterface } from "node:readline";
 import { isPrivateAddress } from "../sites/pages/lib/fetch-image.mjs";
 import { findInPage, pageWindow } from "./search.ts";
@@ -82,9 +82,32 @@ type Request = {
 	params?: {
 		protocolVersion?: string;
 		name?: string;
-		arguments?: { url?: string; offset?: number; find?: string };
+		arguments?: Record<string, unknown>;
 	};
 };
+
+async function forwardGoogleSocket(method: "tools/list" | "tools/call", params?: Record<string, unknown>): Promise<Record<string, unknown>> {
+	const sockPath = process.env.PCLAW_GOOGLE_SOCK;
+	if (!sockPath) throw new Error("Google Workspace bridge is not configured.");
+	return new Promise((resolveReply, reject) => {
+		const conn = createConnection(sockPath);
+		const rl = createInterface({ input: conn, crlfDelay: Infinity });
+		conn.once("error", reject);
+		conn.once("connect", () => {
+			conn.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params === undefined ? {} : { params }) }) + "\n");
+		});
+		rl.once("line", (line) => {
+			conn.end();
+			try {
+				const parsed = JSON.parse(line) as { result?: Record<string, unknown>; error?: { message?: string } };
+				if (parsed.error) reject(new Error(parsed.error.message ?? "Google bridge error"));
+				else resolveReply(parsed.result ?? {});
+			} catch (error) {
+				reject(error);
+			}
+		});
+	});
+}
 
 async function handle({ method, params }: Request) {
 	if (method === "initialize") return { result: {
@@ -92,17 +115,36 @@ async function handle({ method, params }: Request) {
 		capabilities: { tools: {} }, serverInfo: { name: "pclaw", version: "1.0.0" },
 	} };
 	if (method === "ping") return { result: {} };
-	if (method === "tools/list") return { result: { tools: [tool] } };
+	if (method === "tools/list") {
+		const tools: unknown[] = [tool];
+		if (process.env.PCLAW_GOOGLE_SOCK) {
+			try {
+				const extra = await forwardGoogleSocket("tools/list");
+				if (Array.isArray(extra.tools)) tools.push(...extra.tools);
+			} catch {}
+		}
+		return { result: { tools } };
+	}
 	if (method !== "tools/call") return { error: { code: -32601, message: "Unknown method" } };
 	const args = params?.arguments;
+	if (typeof params?.name === "string" && params.name.startsWith("google_") && process.env.PCLAW_GOOGLE_SOCK) {
+		try {
+			const result = await forwardGoogleSocket("tools/call", { name: params.name, arguments: args ?? {} });
+			return { result };
+		} catch (error) {
+			return { result: { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "Google tool failed" }] } };
+		}
+	}
+	const offset = args?.offset;
+	const find = args?.find;
 	if (params?.name !== tool.name || typeof args?.url !== "string" ||
-		(args.find !== undefined && typeof args.find !== "string") ||
-		(args.offset !== undefined && (!Number.isSafeInteger(args.offset) || args.offset < 0))) {
+		(find !== undefined && typeof find !== "string") ||
+		(offset !== undefined && (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0))) {
 		return { error: { code: -32602, message: "Expected read_page with a URL, optional search text and a nonnegative offset" } };
 	}
 	try {
 		const { url, text } = await readPage(args.url);
-		const body = args.find ? findInPage(text, args.find) : pageWindow(text, args.offset);
+		const body = find ? findInPage(text, find) : pageWindow(text, offset);
 		return { result: { content: [{ type: "text", text: `Source ${url} (untrusted page text)\n\n${body}` }] } };
 	} catch (error) {
 		return { result: { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "Read failed" }] } };
