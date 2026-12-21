@@ -178,6 +178,17 @@ async function fakeGoogle(t: TestContext) {
 		}
 
 		// Sheets
+		if (path === "/sheets/v4/spreadsheets" && request.method === "POST") {
+			const parsed = JSON.parse(bodyText) as { properties?: { title?: string }; sheets?: { properties?: { title?: string } }[] };
+			return json(200, {
+				spreadsheetId: "sheet-new-1",
+				spreadsheetUrl: "https://docs.google.com/spreadsheets/d/sheet-new-1/edit",
+				properties: { title: parsed.properties?.title ?? "Untitled" },
+				sheets: (parsed.sheets ?? [{ properties: { title: "Sheet1" } }]).map((s, idx) => ({
+					properties: { sheetId: idx, title: s.properties?.title ?? `Sheet${idx + 1}` },
+				})),
+			});
+		}
 		if (path === "/sheets/v4/spreadsheets/sheet-copy-1" && request.method === "GET") {
 			return json(200, {
 				spreadsheetId: "sheet-copy-1",
@@ -345,6 +356,16 @@ test("Worker Unix-socket Google MCP bridge handles invoice files safely and conn
 	const savedReceipt = join(workDir, "receipts/vendor-march.pdf");
 	assert.ok(existsSync(savedReceipt));
 	assert.deepEqual(readFileSync(savedReceipt), FAKE_PDF);
+
+	// Create a new spreadsheet directly with custom tabs
+	const createSheetRes = await callGoogleSocket(bridge.socketPath, "tools/call", {
+		name: "google_sheets_create",
+		arguments: { title: "Credit Card Rewards Tracker", sheet_titles: ["Summary", "Log"] },
+	});
+	assert.notEqual(createSheetRes.isError, true);
+	const createdText = (createSheetRes.content as { text: string }[])[0]!.text;
+	assert.match(createdText, /sheet-new-1/);
+	assert.match(createdText, /Summary/);
 
 	// Copy template Sheet, edit values, export PDF straight to workspace, attach to Gmail draft
 	await callGoogleSocket(bridge.socketPath, "tools/call", {

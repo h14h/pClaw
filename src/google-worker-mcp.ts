@@ -266,6 +266,19 @@ export const GOOGLE_WORKER_TOOLS = [
 		},
 	},
 	{
+		name: "google_sheets_create",
+		description: "Google Sheets: create a new Google Spreadsheet with an optional list of tab names. Returns spreadsheetId and spreadsheetUrl.",
+		inputSchema: {
+			type: "object",
+			additionalProperties: false,
+			required: ["title"],
+			properties: {
+				title: { type: "string", description: "Spreadsheet title." },
+				sheet_titles: { type: "array", items: { type: "string" }, description: 'Optional initial tab names, e.g. ["Summary", "Log"].' },
+			},
+		},
+	},
+	{
 		name: "google_sheets_get",
 		description: "Google Sheets: get spreadsheet title, URL, and sheet tab names/dimensions.",
 		inputSchema: {
@@ -562,6 +575,13 @@ export async function callGoogleWorkerTool(
 					}),
 				);
 			}
+			case "google_sheets_create":
+				return ok(
+					await google.sheetsCreate({
+						title: reqStr(args, "title"),
+						...(optStrArr(args, "sheet_titles") === undefined ? {} : { sheetTitles: optStrArr(args, "sheet_titles") }),
+					}),
+				);
 			case "google_sheets_get":
 				return ok(await google.sheetsGet(reqStr(args, "spreadsheet_id")));
 			case "google_sheets_read":

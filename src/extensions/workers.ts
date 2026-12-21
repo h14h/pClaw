@@ -24,7 +24,7 @@ import {
 import { type Config, isPagesEnabled, isT3Enabled } from "../config.ts";
 import type { WorkerItem } from "../dashboard/types.ts";
 import type { GoogleWorkspaceClient } from "../google.ts";
-import { startGoogleMcpBridge } from "../google-worker-mcp.ts";
+import { GOOGLE_WORKER_TOOLS, startGoogleMcpBridge } from "../google-worker-mcp.ts";
 import { MUSE, musePreamble, museServeArgs, museTranscript } from "../muse.ts";
 import { PAGE_SKILL, pagesEnv } from "../pages.ts";
 import { type LiveWorkerHandle, runMuseMsp, uuidv7, WorkerRunEndedError } from "../muse-msp.ts";
@@ -357,6 +357,16 @@ async function runAntigravity(
 		const result = await runNeon({ sessionDir, sessionId, message, signal, onHandle, timeoutMs }, (turn) =>
 			antigravityTurn(turn, {
 				command, model: `${job.model}-${thinking}`, cwd, sessionDir, sessionId, preamble,
+				...(googleBridge === undefined
+					? {}
+					: {
+							permissions: {
+								allow: [
+									"mcp(pclaw/read_page)",
+									...GOOGLE_WORKER_TOOLS.map((tool) => `mcp(pclaw/${tool.name})`),
+								],
+							},
+						}),
 				env: {
 					HOME: process.env.HOME, PATH: process.env.PATH, PCLAW_AGY_WORK: cwd, PCLAW_AGY_INBOX: options.inbox,
 					PCLAW_AGY_SKILLS: skills.join("\n"), ...(options.allowPages ? workerPagesEnv(options) : {}),

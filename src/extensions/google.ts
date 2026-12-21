@@ -349,6 +349,26 @@ export function googleExtension(options: {
 				),
 		}),
 		defineTool({
+			name: "google_sheets_create",
+			description: "Google Sheets: create a new Google Spreadsheet with optional tab names. Returns spreadsheetId and spreadsheetUrl.",
+			parameters: obj(
+				{
+					title: str({ description: "Spreadsheet title." }),
+					sheet_titles: opt(arr(str(), { description: 'Optional initial tab names, e.g. ["Summary", "Log"].' })),
+				},
+				{ open: true },
+			),
+			deferred: true,
+			outputLimits: OUTPUT,
+			execute: (args, api, context) =>
+				run(api, api.conversationId, context, () =>
+					client.sheetsCreate({
+						title: args.title,
+						...(args.sheet_titles === undefined ? {} : { sheetTitles: args.sheet_titles }),
+					}),
+				),
+		}),
+		defineTool({
 			name: "google_sheets_get",
 			description: "Google Sheets: read spreadsheet title, URL, and sheet tab names.",
 			parameters: obj({ spreadsheet_id: str() }, { open: true }),

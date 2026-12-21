@@ -971,6 +971,42 @@ export class GoogleWorkspaceClient {
 	// Google Sheets
 	// -------------------------------------------------------------------------
 
+	async sheetsCreate(options: {
+		title: string;
+		sheetTitles?: string[];
+	}): Promise<{
+		spreadsheetId: string;
+		title: string;
+		spreadsheetUrl?: string;
+		sheets: { sheetId: number; title: string }[];
+	}> {
+		const body: Record<string, unknown> = {
+			properties: { title: options.title },
+			...(options.sheetTitles && options.sheetTitles.length > 0
+				? { sheets: options.sheetTitles.map((title) => ({ properties: { title } })) }
+				: {}),
+		};
+		const res = await this.#apiJson<{
+			spreadsheetId?: string;
+			spreadsheetUrl?: string;
+			properties?: { title?: string };
+			sheets?: { properties?: { sheetId?: number; title?: string } }[];
+		}>(`${this.#endpoints.sheetsBase}/spreadsheets`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+		return {
+			spreadsheetId: res.spreadsheetId ?? "",
+			title: res.properties?.title ?? options.title,
+			...(res.spreadsheetUrl === undefined ? {} : { spreadsheetUrl: res.spreadsheetUrl }),
+			sheets: (res.sheets ?? []).map((sheet) => ({
+				sheetId: sheet.properties?.sheetId ?? 0,
+				title: sheet.properties?.title ?? "",
+			})),
+		};
+	}
+
 	async sheetsGet(spreadsheetId: string): Promise<{
 		spreadsheetId: string;
 		title: string;
