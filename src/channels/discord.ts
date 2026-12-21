@@ -24,10 +24,12 @@ import {
 	Partials,
 	type SendableChannels,
 	ThreadAutoArchiveDuration,
+	escapeMarkdown,
 } from "discord.js";
 import type { Agent } from "../agent.ts";
 import { type Config, paths, saveConfig } from "../config.ts";
 import { deliver, dissolvingStatus, type Outbox } from "../delivery.ts";
+import { buttonId, type ChangeCard, parseButton, quotable } from "../extensions/change-cards.ts";
 import type { Job, JobState, JobSurface } from "../extensions/jobs.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { Workers } from "../extensions/workers.ts";
@@ -137,6 +139,22 @@ export function splitMessage(text: string, limit = MAX_MESSAGE): string[] {
 	return chunks;
 }
 
+/** A list of changes waiting for the owner, as a Discord message. Its text is data, so nothing in it may format or mention. */
+export function changeCardMessage(card: ChangeCard) {
+	const whole = escapeMarkdown(card.text, { heading: true, maskedLink: true });
+	// They can only approve what they can see in full. Once it's settled, a long outcome may be cut.
+	if (whole.length > MAX_MESSAGE && card.buttons.some((button) => button.action === "approve")) throw new Error("That list is too long for one Discord message. Send smaller ones.");
+	const content = whole.slice(0, MAX_MESSAGE);
+	const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+		card.buttons.map((button) => new ButtonBuilder().setCustomId(buttonId(card.list, button.action)).setLabel(button.label).setStyle(button.primary === true ? ButtonStyle.Success : ButtonStyle.Secondary)),
+	);
+	return { content, components: card.buttons.length === 0 ? [] : [row], allowedMentions: { parse: [] } };
+}
+
+/** Only the owner, in their own DM with pclaw. */
+export const mayPress = (interaction: { user: { id: string }; guildId: string | null }, ownerId: string | undefined) =>
+	ownerId !== undefined && interaction.user.id === ownerId && interaction.guildId === null;
+
 const clip = (text: string) => (text.length > QUOTE_LIMIT ? `${text.slice(0, QUOTE_LIMIT)}…` : text);
 
 /**
@@ -243,7 +261,7 @@ async function replyContext(message: Message, botId: string, timeZone: string): 
 	const quoted = await message.fetchReference().catch(() => undefined);
 	if (quoted === undefined || quoted.content.trim() === "") return [];
 	const whose = quoted.author.id === botId ? "your" : "their own";
-	return [`[replying to ${whose} message from ${stamp(quoted.createdTimestamp, timeZone)}: "${clip(quoted.content.trim())}"]`];
+	return [`[replying to ${whose} message from ${stamp(quoted.createdTimestamp, timeZone)}: "${clip(quotable(quoted.content.trim()))}"]`];
 }
 
 /**
@@ -306,6 +324,35 @@ export async function startDiscord(agent: Agent, config: Config, context: Contex
 		});
 		threads.posted(addr, [posted.id]);
 		threads.sent(addr, meta?.replyTo);
+	});
+
+	const unregisterCards = agent.apps?.registerCards("discord", {
+		async send(addr, card) {
+			const channel = await target(addr);
+			if (channel === undefined) throw new Error(`Can't reach ${addr}`);
+			const { id } = await channel.send({ ...changeCardMessage(card), flags: MessageFlags.SuppressEmbeds });
+			threads.posted(addr, [id]);
+			return id;
+		},
+		async edit(addr, messageId, card) {
+			const channel = await target(addr);
+			if (channel === undefined || !("messages" in channel)) return;
+			await channel.messages.edit(messageId, changeCardMessage(card));
+		},
+	});
+
+	// The owner's tap on a list of changes. Handled here, not by the model.
+	client.on(Events.InteractionCreate, async (interaction) => {
+		try {
+			if (!interaction.isButton()) return;
+			const pressed = parseButton(interaction.customId);
+			if (pressed === undefined) return;
+			// Discord wants an answer within 3 seconds; applying a list can take longer.
+			await interaction.deferUpdate();
+			if (mayPress(interaction, ownerId)) await agent.apps?.press(address.dm(interaction.user.id), pressed.list, pressed.action);
+		} catch (error) {
+			console.error("[pclaw] couldn't handle a Discord button", error);
+		}
 	});
 
 	function outbox(addr: string, conversation: Conversation): Outbox {
@@ -660,7 +707,7 @@ export async function startDiscord(agent: Agent, config: Config, context: Contex
 			const job = jobs.store.forThread(message.channelId);
 			if (job !== undefined) jobs.decisions.record({ type: "reaction", job: job.id, decision: job.decision, emoji, message: message.id });
 			const userTimeZone = agent.users.resolveExternal("discord", partialUser.id)?.timeZone ?? config.timeZone;
-			const content = `[${stamp(Date.now(), userTimeZone)}]\n[reacted ${emoji} to your message from ${stamp(message.createdTimestamp, userTimeZone)}: "${clip(message.content)}"]`;
+			const content = `[${stamp(Date.now(), userTimeZone)}]\n[reacted ${emoji} to your message from ${stamp(message.createdTimestamp, userTimeZone)}: "${clip(quotable(message.content))}"]`;
 			await conversation?.submit(
 				{ type: "input", content, whenBusy: "followUp", requestId: `discord-reaction:${message.id}:${emoji}:${Date.now()}` },
 				context,
@@ -712,6 +759,7 @@ export async function startDiscord(agent: Agent, config: Config, context: Contex
 	return {
 		stop: async () => {
 			unregisterFiles();
+			unregisterCards?.();
 			for (const delivery of deliveries.values()) await delivery.stop();
 			clearInterval(keepTyping);
 			delete jobs.surface.current;

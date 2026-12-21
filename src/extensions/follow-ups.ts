@@ -7,6 +7,8 @@ import {
 	defineTask,
 	defineTool,
 	type DocumentReader,
+	type TaskId,
+	type Tx,
 } from "@earendil-works/pi-durable";
 import { stamp, utcOffset } from "../time.ts";
 
@@ -116,6 +118,25 @@ export function followUpTask(timeZoneOrResolver: string | TimeZoneResolver, guid
 	});
 }
 
+/** Schedule a follow-up in a conversation. `task` is the installed extension's. */
+export async function addFollowUp(tx: Tx, task: ReturnType<typeof followUpTask>, conversationId: ConversationId, item: FollowUpItem): Promise<TaskId> {
+	const id = await tx.createTask(task, null, { ownership: { kind: "conversation" }, background: true });
+	(await tx.doc(FollowUps, conversationId)).items[id] = item;
+	return id;
+}
+
+/** The next `hour`:00 on `weekday` (0 is Sunday) in `timeZone`, at least an hour from `now`. */
+export function nextWeekday(now: number, weekday: number, hour: number, timeZone: string): number {
+	const HOUR = 60 * 60_000;
+	const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+	const format = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23" });
+	// Quarter hours, since some time zones aren't whole hours from UTC.
+	for (let at = Math.ceil((now + HOUR) / (HOUR / 4)) * (HOUR / 4); ; at += HOUR / 4) {
+		const parts = Object.fromEntries(format.formatToParts(at).map((part) => [part.type, part.value]));
+		if (parts.weekday === names[weekday] && Number(parts.hour) === hour && Number(parts.minute) === 0) return at;
+	}
+}
+
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
 
 export function followUpsExtension(
@@ -126,7 +147,7 @@ export function followUpsExtension(
 	const resolveTz: TimeZoneResolver =
 		typeof timeZoneOrResolver === "function" ? timeZoneOrResolver : async () => timeZoneOrResolver;
 	const FollowUp = followUpTask(resolveTz, guide);
-	return defineExtension({
+	const extension = defineExtension({
 		name: "pclaw.follow-ups",
 		tasks: [FollowUp],
 		tools: [
@@ -150,13 +171,8 @@ export function followUpsExtension(
 					if (Number.isNaN(dueAt)) throw new Error(`Couldn't read "${args.at}" as a time. Use ISO 8601 with an offset.`);
 					if (dueAt < now() - 60_000) throw new Error(`${args.at} is in the past.`);
 					const tz = await resolveTz(api, api.conversationId, context);
-					const id = await api.commit(async (tx) => {
-						const taskId = await tx.createTask(FollowUp, null, { ownership: { kind: "conversation" }, background: true });
-						const item: FollowUpItem = { note: args.note, dueAt };
-						if (args.repeat !== undefined) item.repeat = args.repeat;
-						(await tx.doc(FollowUps, api.conversationId)).items[taskId] = item;
-						return taskId;
-					}, context);
+					const item: FollowUpItem = { note: args.note, dueAt, ...(args.repeat === undefined ? {} : { repeat: args.repeat }) };
+					const id = await api.commit((tx) => addFollowUp(tx, FollowUp, api.conversationId, item), context);
 					const repeat = args.repeat === undefined ? "" : `, repeating ${args.repeat}`;
 					return text(`Scheduled for ${stamp(dueAt, tz)}${repeat}. id: ${id}`);
 				},
@@ -196,4 +212,5 @@ export function followUpsExtension(
 			}),
 		],
 	});
+	return { extension, task: FollowUp };
 }

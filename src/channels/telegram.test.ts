@@ -11,6 +11,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { openAgent } from "../agent.ts";
 import { type Config, defaults } from "../config.ts";
+import type { CardSurface } from "../extensions/change-cards.ts";
 import { Notes } from "../extensions/notes.ts";
 import {
 	isTelegramReactionEmoji,
@@ -902,7 +903,7 @@ test("startTelegram end-to-end: pairs owner, loads telegram.md formatting, deliv
 		try {
 			await waitFor(() => sentMessages.length >= 1 && reactions.length >= 1);
 			assert.equal(pairedOwner, "501");
-			assert.deepEqual(pollParams[0]?.allowed_updates, ["message", "edited_message", "message_reaction"]);
+			assert.deepEqual(pollParams[0]?.allowed_updates, ["message", "edited_message", "message_reaction", "callback_query"]);
 			assert.equal(sentMessages[0]?.parse_mode, "HTML");
 			assert.deepEqual(sentMessages[0]?.link_preview_options, { is_disabled: true });
 			assert.equal(sentMessages[0]?.text, 'All <b>done</b> — see <a href="https://example.com">docs</a>.');
@@ -1326,4 +1327,63 @@ test("startTelegram: a retried model failure shows a silent status that each ret
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("startTelegram shows a list of changes with buttons, and only the owner's tap in their own chat counts", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pclaw-tg-cards-"));
+	const models = createModels();
+	models.setProvider(fauxProvider().provider);
+	const config: Config = { ...defaults, provider: "faux", model: "faux-1", telegramToken: "fake-token", telegramOwnerId: "501" };
+	const agent = await openAgent(await openNodeSqliteStorage(join(dir, "pclaw.sqlite")), { config, models, notes: new Notes(join(dir, "notes.md")) }, BACKGROUND_CONTEXT);
+	const calls: { method: string; body: Record<string, unknown> }[] = [];
+	const tap = (update_id: number, from: number, type: "private" | "group", data: string): TelegramUpdate => ({
+		update_id,
+		callback_query: { id: `q${update_id}`, from: { id: from, first_name: "A" }, message: { message_id: 7, chat: { id: type === "private" ? from : -5, type } }, data },
+	});
+	const updates: TelegramUpdate[] = [tap(1, 502, "private", "app-change:3:approve"), tap(2, 501, "group", "app-change:3:approve"), tap(3, 501, "private", "something-else"), tap(4, 501, "private", "app-change:3:approve")];
+	const presses: unknown[][] = [];
+	let surface: CardSurface | undefined;
+	const apps = {
+		registerCards: (_channel: string, given: CardSurface) => ((surface = given), () => (surface = undefined)),
+		press: async (...args: unknown[]) => void presses.push(args),
+	} as unknown as NonNullable<typeof agent.apps>;
+	const tg = await startTelegram({ ...agent, apps }, config, BACKGROUND_CONTEXT, {
+		apiBase: "https://tg.test",
+		inboxDir: join(dir, "inbox"),
+		voiceDir: join(dir, "voice"),
+		fetchFn: async (input, init) => {
+			const method = String(input).split("/").pop()!;
+			const reply = (result: unknown) => new Response(JSON.stringify({ ok: true, result }));
+			if (method === "getUpdates") {
+				if (updates.length > 0) return reply(updates.splice(0));
+				return new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+			}
+			calls.push({ method, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+			return reply(method === "getMe" ? { id: 999, is_bot: true } : { message_id: 77 });
+		},
+	});
+	try {
+		for (let tries = 0; tries < 200 && calls.filter((call) => call.method === "answerCallbackQuery").length < 4; tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.deepEqual(presses, [["telegram:dm:501", 3, "approve"]]);
+
+		const text = "Monarch changes #3\n• <b>*Shop*</b>: → Groceries";
+		assert.equal(await surface!.send("telegram:dm:501", { list: 3, text, buttons: [{ action: "approve", label: "Approve" }] }), "77");
+		const sent = calls.find((call) => call.method === "sendMessage")!.body;
+		assert.equal(sent.text, text);
+		assert.equal(sent.parse_mode, undefined);
+		assert.deepEqual(sent.reply_markup, { inline_keyboard: [[{ text: "Approve", callback_data: "app-change:3:approve" }]] });
+		await surface!.edit("telegram:dm:501", "77", { list: 3, text: "Dismissed", buttons: [] });
+		assert.deepEqual(calls.find((call) => call.method === "editMessageText")!.body.reply_markup, { inline_keyboard: [] });
+
+		const chat = { id: 501, type: "private" as const };
+		const quoted: TelegramMessage = { message_id: 9, date: 1, chat, reply_to_message: { message_id: 77, date: 1, chat, from: { id: 999, first_name: "P" }, text }, quote: { text: "Shop", position: 0 } };
+		assert.match(extractReplyContext(quoted, 999, "UTC").join("\n"), /"\(Monarch change list #3\)"/);
+		assert.doesNotMatch(extractReplyContext(quoted, 999, "UTC").join("\n"), /Shop/);
+	} finally {
+		await tg.stop();
+		await agent.harness.close(BACKGROUND_CONTEXT);
+		await rm(dir, { recursive: true, force: true });
+	}
+	assert.equal(surface, undefined);
 });

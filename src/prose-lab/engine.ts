@@ -198,7 +198,7 @@ const tools: Tool[] = (() => {
 	const none = {};
 	const extensions = [
 		notesExtension(new Notes(paths.notes)),
-		followUpsExtension(config.timeZone),
+		followUpsExtension(config.timeZone).extension,
 		workersExtension(workerOptions(config, paths), none),
 		recallExtension(none, config.timeZone),
 		reactionsExtension(none),

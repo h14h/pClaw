@@ -31,12 +31,21 @@ button{font:inherit;padding:.5rem 1rem;cursor:pointer}
 </style></head><body><h1>${escape(title)}</h1>${body}</body></html>`);
 }
 
+function summary(apps: McpApps, app: McpApp, offered: number, total: number): string {
+	const reading = `Connected. pclaw can use ${offered} of its ${total} tools${offered < total ? "; the rest aren't marked read-only" : ""}.`;
+	if (app.edits === undefined) return reading;
+	return `${reading} ${apps.canEdit(app) ? "It can also suggest changes; each one waits for you to tap Approve." : "Editing wasn't allowed, so it can't suggest changes."}`;
+}
+
 function connectPage(response: ServerResponse, apps: McpApps, id: string, app: McpApp, problem?: string): void {
 	const name = escape(app.connection.server.name);
 	const { offered, total } = apps.toolCount(app);
-	const state = app.connection.connected
-		? `<p>Connected. pclaw can use ${offered} of its ${total} tools${offered < total ? "; the rest aren't marked read-only" : ""}. Connect again below if it stops working.</p>`
-		: `<p>pclaw will be able to read your ${name} data in your own DMs. It can't change anything.</p>`;
+	const suggest = app.edits === undefined ? "It can't change anything." : "It can also suggest changes; each one waits for you to tap Approve.";
+	const state = !app.connection.connected
+		? `<p>pclaw will be able to read your ${name} data in your own DMs. ${suggest}</p>`
+		: app.edits !== undefined && !apps.canEdit(app)
+			? `<p>Connected for reading. To let pclaw suggest changes, sign in again below and allow editing. Each change waits for you to tap Approve.</p>`
+			: `<p>${summary(apps, app, offered, total)} Connect again below if it stops working.</p>`;
 	page(
 		response,
 		problem === undefined ? 200 : 400,
@@ -62,7 +71,7 @@ async function finish(response: ServerResponse, apps: McpApps, params: URLSearch
 		response,
 		200,
 		`${app.connection.server.name} is connected`,
-		`<p>pclaw can use ${offered} of its ${total} tools${offered < total ? "; the rest aren't marked read-only" : ""}. You can close this tab and ask it something.</p>`,
+		`<p>${summary(apps, app, offered, total)} You can close this tab and ask it something.</p>`,
 	);
 }
 

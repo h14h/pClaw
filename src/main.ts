@@ -211,6 +211,7 @@ async function start(): Promise<void> {
 	const discord = config.discordToken === undefined ? undefined : await startDiscord(agent, config, context, geminiSpeech);
 	const telegram = config.telegramToken === undefined ? undefined : await startTelegram(agent, config, context, { geminiSpeech });
 	const dashboard = await startDashboard({ agent, config, models, notes, workers, port: config.dashboardPort }, context);
+	void agent.apps?.start().catch((error: unknown) => console.error("[pclaw] connected apps", error));
 	const pagesDir = resolvePagesDir(config);
 	const pagesServer =
 		config.pagesPort === undefined

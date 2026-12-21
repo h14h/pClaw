@@ -87,7 +87,7 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 | `speechUrl` | | unset (optional local speech server) |
 | `statusUrl` | `PCLAW_STATUS_URL` | unset (status lines for model failures are plain ones) |
 | `statusModel` | `PCLAW_STATUS_MODEL` | `lfm3` |
-| `mcpServers` | | unset (apps pclaw can read; see below) |
+| `mcpServers` | | unset (connected apps; see below) |
 | `dashboardUrl` | | `t3RedirectUri`'s site, then this machine |
 | `decisionHoldout` | | `0.2` (share of decisions logged but not shown) |
 | `dashboardPort` | `PCLAW_DASHBOARD_PORT` | `7421` |
@@ -105,13 +105,16 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 	"monarch": {
 		"name": "Monarch",
 		"url": "https://api.monarch.com/mcp",
-		"scope": "mcp:read",
+		"scope": "mcp:read mcp:write",
+		"edit": "monarch",
 		"about": "their finances: accounts, transactions, spending, budgets"
 	}
 }
 ```
 
 Restart pclaw, then open `/connect/monarch` on the dashboard to sign in. pclaw only uses tools the app marks read-only (`allowTools` adds others by name), only in your own DMs, and keeps what it says about them out of notes, session summaries, and recall. Bots with `users` don't get apps.
+
+`edit` lets pclaw suggest changes, for apps it has a list for. So far that's Monarch: categories, tags, notes, review status, and new rules. It sends you the list with Approve and Dismiss buttons, applies exactly that when you tap Approve, checks the result, and leaves an Undo button. The model never gets the app's own editing tools, so nothing else can change. Once you've signed in with edit access, pclaw also schedules a weekly tidy-up in your DM, an ordinary follow-up you can move or cancel by asking. For reading only, leave out `edit` and use `"scope": "mcp:read"`. After changing `scope`, sign in again.
 
 `PCLAW_HOME` moves the whole `~/.pclaw` directory.
 

@@ -77,6 +77,11 @@ export type McpServerConfig = {
 	scope?: string;
 	/** What it's good for, in a few words, so the front model knows when to look there. */
 	about?: string;
+	/**
+	 * Let pclaw suggest changes here, each applied only when the owner taps Approve: "monarch" for Monarch
+	 * (src/extensions/monarch.ts). The scope has to include `mcp:write`.
+	 */
+	edit?: "monarch";
 	/** Tools to offer even though the server doesn't mark them read-only. Check what they do first. */
 	allowTools?: string[];
 };

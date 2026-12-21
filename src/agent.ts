@@ -13,6 +13,7 @@ import {
 	Harness,
 	type Storage,
 	type ToolRegistration,
+	UserEntry,
 } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { HostCircuitBreaker } from "./circuit-breaker.ts";
@@ -20,7 +21,7 @@ import { type StatusLines, statusLines } from "./status-lines.ts";
 import { type Config, isPagesEnabled, isT3Enabled, paths, resolvePagesDir } from "./config.ts";
 import { episodesExtension } from "./extensions/episodes.ts";
 import { filesExtension, FileSenders } from "./extensions/files.ts";
-import { followUpsExtension, type TimeZoneResolver } from "./extensions/follow-ups.ts";
+import { addFollowUp, followUpsExtension, nextWeekday, type TimeZoneResolver } from "./extensions/follow-ups.ts";
 import { memoryExtension } from "./extensions/memory.ts";
 import { pagesExtension } from "./extensions/pages.ts";
 import { quickSearchExtension } from "./extensions/quick-search.ts";
@@ -241,6 +242,8 @@ export async function openAgent(
 		now?: () => number;
 		/** First backoff before retrying a failed model request (default the harness's 2s); tests shorten it. */
 		retryDelayMs?: number;
+		/** How long to wait between checks on an app edit; tests shorten it. */
+		appSettleMs?: number;
 		/** Writes status lines for failed model requests; tests pass one with a fake server. */
 		statusLines?: StatusLines;
 	},
@@ -394,20 +397,19 @@ export async function openAgent(
 			breaker,
 			...(fallback === undefined ? {} : { fallback }),
 		});
-	install(
-		followUpsExtension(timeZoneResolver, options.now, async (id, note, tz) => {
-			const decided = await decisions.ask({
-				id,
-				site: "follow-up",
-				state: { follow_up: note.slice(0, 2_000), local_time: stamp(Date.now(), tz ?? config.timeZone) },
-				questions: followUpQuestions,
-			});
-			if (decided === undefined) return undefined;
-			const guidance = followUpGuidance(decided.answers, promptResolver);
-			if (guidance !== undefined) decisions.record({ type: "guidance", id, site: "follow-up", arm: decided.arm, guidance, shown: decided.arm === "guided" });
-			return decided.arm === "guided" ? guidance : undefined;
-		}),
-	);
+	const followUps = followUpsExtension(timeZoneResolver, options.now, async (id, note, tz) => {
+		const decided = await decisions.ask({
+			id,
+			site: "follow-up",
+			state: { follow_up: note.slice(0, 2_000), local_time: stamp(Date.now(), tz ?? config.timeZone) },
+			questions: followUpQuestions,
+		});
+		if (decided === undefined) return undefined;
+		const guidance = followUpGuidance(decided.answers, promptResolver);
+		if (guidance !== undefined) decisions.record({ type: "guidance", id, site: "follow-up", arm: decided.arm, guidance, shown: decided.arm === "guided" });
+		return decided.arm === "guided" ? guidance : undefined;
+	});
+	install(followUps.extension);
 	install(
 		workersExtension(workers, current, {
 			log: decisions.record,
@@ -525,6 +527,27 @@ export async function openAgent(
 		);
 	}
 
+	/** A weekly note to the front model, Sundays at 5pm, in whichever of the owner's DMs they used last. */
+	async function scheduleWeekly(note: string): Promise<boolean> {
+		const h = current.current;
+		if (h === undefined) return false;
+		let latest: { conversation: Conversation; at: number } | undefined;
+		for (const [address, id] of Object.entries((await h.snapshot(Routes, context))?.conversations ?? {})) {
+			if (apps?.isOwnerDm(address) !== true) continue;
+			const conversation = await h.conversation(id, context);
+			if (conversation === undefined) continue;
+			const { items } = await conversation.entries({}, 50, undefined, context);
+			const message = items.find((entry) => UserEntry.is(entry))?.model?.[0];
+			const at = message !== undefined && "timestamp" in message ? Number(message.timestamp) : 0;
+			if (latest === undefined || at > latest.at) latest = { conversation, at };
+		}
+		if (latest === undefined) return false;
+		const { conversation } = latest;
+		const dueAt = nextWeekday(options.now?.() ?? Date.now(), 0, 17, config.timeZone);
+		await conversation.commit((tx) => addFollowUp(tx, followUps.task, conversation.id, { note, dueAt, repeat: "weekly" }), context);
+		return true;
+	}
+
 	// Registered but not a default: channelAgentChange selects it for the owner's DMs only.
 	const apps =
 		users.enabled || Object.keys(config.mcpServers ?? {}).length === 0
@@ -533,6 +556,12 @@ export async function openAgent(
 					config,
 					dir: options.homeDir === undefined ? paths.mcp : join(options.homeDir, "mcp"),
 					onChange: (extension) => registry.install(extension),
+					record: async (conversationId, content, data) => {
+						const conversation = await current.current?.conversation(conversationId, context);
+						await conversation?.submit({ type: "write", entry: { kind: "pclaw.app-change", data, model: [{ role: "user", content, timestamp: Date.now() }] } }, context);
+					},
+					scheduleWeekly,
+					...(options.appSettleMs === undefined ? {} : { settleMs: options.appSettleMs }),
 				});
 	const appsExtension = apps?.extension();
 	if (appsExtension !== undefined) registry.install(appsExtension);

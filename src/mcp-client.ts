@@ -34,6 +34,8 @@ export type McpStore = {
 	/** The server these credentials belong to. A store for another URL is ignored. */
 	url: string;
 	client?: Client;
+	/** What the owner granted. */
+	scope?: string;
 	accessToken?: string;
 	refreshToken?: string;
 	expiresAt?: number;
@@ -91,6 +93,12 @@ export class McpConnection {
 
 	get connected(): boolean {
 		return this.#load().accessToken !== undefined;
+	}
+
+	/** Whether the owner granted `scope` in the sign-in that's in use. */
+	granted(scope: string): boolean {
+		const store = this.#load();
+		return store.accessToken !== undefined && (store.scope ?? "").split(/\s+/).includes(scope);
 	}
 
 	get tools(): McpTool[] {
@@ -185,7 +193,9 @@ export class McpConnection {
 		const asked = new Set((this.server.scope ?? "").split(/\s+/).filter(Boolean));
 		const extra = (reply.scope ?? "").split(/\s+/).filter((scope) => scope !== "" && !asked.has(scope));
 		if (asked.size > 0 && extra.length > 0) throw new Error(`${this.server.name} granted more than was asked for (${extra.join(", ")}), so it wasn't connected.`);
-		this.#keep({ url: this.server.url, client }, reply);
+		// A server that granted what was asked for may leave the scope out.
+		const scope = reply.scope ?? this.server.scope;
+		this.#keep({ url: this.server.url, client, ...(scope === undefined ? {} : { scope }) }, reply);
 		this.#ready = undefined;
 		this.#sessionId = undefined;
 	}

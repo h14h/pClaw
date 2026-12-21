@@ -13,6 +13,7 @@ import type { Agent } from "../agent.ts";
 import type { HostCircuitBreaker } from "../circuit-breaker.ts";
 import { type Config, paths, saveConfig } from "../config.ts";
 import { deliver, dissolvingStatus, type Outbox } from "../delivery.ts";
+import { buttonId, type ChangeCard, parseButton, quotable } from "../extensions/change-cards.ts";
 import type { Job } from "../extensions/jobs.ts";
 import { Reactions } from "../extensions/reactions.ts";
 import { Workers } from "../extensions/workers.ts";
@@ -63,7 +64,7 @@ const LOCATION_HOLD_MS = 6_000;
 /** A live location re-geocodes once it has moved this far from where its place was looked up. */
 const LIVE_REGEOCODE_METERS = 250;
 /** `edited_message` carries live-location updates. */
-const ALLOWED_UPDATES = ["message", "edited_message", "message_reaction"] as const;
+const ALLOWED_UPDATES = ["message", "edited_message", "message_reaction", "callback_query"] as const;
 
 export type TelegramUser = {
 	id: number;
@@ -172,7 +173,12 @@ export type TelegramUpdate = {
 	message?: TelegramMessage;
 	edited_message?: TelegramMessage;
 	message_reaction?: TelegramMessageReactionUpdated;
+	callback_query?: TelegramCallbackQuery;
 };
+
+/** A tap on a button under one of the bot's messages. */
+export type TelegramCallbackQuery = { id: string; from: TelegramUser; message?: { message_id: number; chat: TelegramChat }; data?: string };
+type TelegramButtons = { inline_keyboard: { text: string; callback_data: string }[][] };
 
 export type TelegramFile = {
 	file_id: string;
@@ -257,6 +263,7 @@ export type TelegramApi = {
 			link_preview_options?: TelegramLinkPreviewOptions;
 			reply_parameters?: TelegramReplyParameters;
 			disable_notification?: boolean;
+			reply_markup?: TelegramButtons;
 		},
 		signal?: AbortSignal,
 	): Promise<TelegramMessage>;
@@ -269,6 +276,9 @@ export type TelegramApi = {
 	sendChatAction(chatId: number | string, action: "typing" | "upload_document" | "upload_photo", signal?: AbortSignal): Promise<boolean>;
 	setMessageReaction(chatId: number | string, messageId: number, emoji: string | undefined, signal?: AbortSignal): Promise<boolean>;
 	deleteMessage(chatId: number | string, messageId: number, signal?: AbortSignal): Promise<boolean>;
+	/** Plain text, for messages with buttons. */
+	editMessageText(chatId: number | string, messageId: number, text: string, buttons: TelegramButtons, signal?: AbortSignal): Promise<unknown>;
+	answerCallbackQuery(id: string, signal?: AbortSignal): Promise<boolean>;
 	deleteMyCommands(signal?: AbortSignal): Promise<boolean>;
 	getFile(fileId: string, signal?: AbortSignal): Promise<TelegramFile>;
 	downloadFile(filePath: string, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>>;
@@ -311,6 +321,7 @@ export function createTelegramApi(options: {
 			link_preview_options?: TelegramLinkPreviewOptions;
 			reply_parameters?: TelegramReplyParameters;
 			disable_notification?: boolean;
+			reply_markup?: TelegramButtons;
 		},
 		signal?: AbortSignal,
 	): Promise<TelegramMessage> {
@@ -443,6 +454,9 @@ export function createTelegramApi(options: {
 				signal,
 			);
 		},
+		editMessageText: (chatId, messageId, text, buttons, signal) =>
+			call("editMessageText", { chat_id: chatId, message_id: messageId, text, link_preview_options: { is_disabled: true }, reply_markup: buttons }, signal),
+		answerCallbackQuery: (id, signal) => call<boolean>("answerCallbackQuery", { callback_query_id: id }, signal),
 		deleteMessage: async (chatId, messageId, signal) => {
 			try {
 				return await call<boolean>("deleteMessage", { chat_id: chatId, message_id: messageId }, signal);
@@ -583,7 +597,9 @@ export function extractReplyContext(
 	locationText?: string,
 ): string[] {
 	const reply = message.reply_to_message;
-	const quoteText = message.quote?.text?.trim();
+	const list = reply?.text === undefined ? undefined : quotable(reply.text);
+	// Quoting part of a list of changes names the list too.
+	const quoteText = list !== undefined && list !== reply?.text ? undefined : message.quote?.text?.trim();
 	if (reply === undefined && (quoteText === undefined || quoteText === "")) return [];
 
 	const whose =
@@ -620,7 +636,7 @@ export function extractReplyContext(
 			: reply.venue !== undefined
 				? `${reply.venue.title}, ${reply.venue.address} (${coords(point.latitude, point.longitude)})`
 				: `(${coords(point.latitude, point.longitude)})`);
-	const body = (reply.text ?? reply.caption ?? located ?? "").trim();
+	const body = (list ?? reply.caption ?? located ?? "").trim();
 	if (body !== "") return [`[replying to ${whose} ${what}${when}${saved}: "${clip(body)}"]`];
 	if (what !== "message") return [`[replying to ${whose} ${what}${when}${saved}]`];
 	return [];
@@ -1413,6 +1429,32 @@ export async function startTelegram(
 		threads.sent(addr, meta?.replyTo);
 	});
 
+	const cardButtons = (card: ChangeCard): TelegramButtons => ({
+		inline_keyboard: card.buttons.length === 0 ? [] : [card.buttons.map((button) => ({ text: button.label, callback_data: buttonId(card.list, button.action) }))],
+	});
+	const unregisterCards = agent.apps?.registerCards("telegram", {
+		async send(addr, card) {
+			const parsed = parseTelegramAddress(addr);
+			if (parsed === undefined) throw new Error(`Invalid Telegram address ${addr}`);
+			const { message_id } = await api.sendMessage({ chat_id: parsed.chatId, text: card.text, link_preview_options: { is_disabled: true }, reply_markup: cardButtons(card) });
+			threads.posted(addr, [message_id]);
+			return String(message_id);
+		},
+		async edit(addr, messageId, card) {
+			const parsed = parseTelegramAddress(addr);
+			if (parsed !== undefined) await api.editMessageText(parsed.chatId, Number(messageId), card.text, cardButtons(card));
+		},
+	});
+
+	/** The owner's tap on a list of changes. Handled here, not by the model. */
+	async function handleButton(query: TelegramCallbackQuery): Promise<void> {
+		// Telegram shows a spinner on the button until it's answered.
+		await api.answerCallbackQuery(query.id).catch(() => undefined);
+		const pressed = parseButton(query.data ?? "");
+		if (pressed === undefined || ownerId === undefined || String(query.from.id) !== ownerId || query.message?.chat.type !== "private") return;
+		await agent.apps?.press(telegramAddress.dm(query.from.id), pressed.list, pressed.action);
+	}
+
 	const deliveries = new Map<string, { stop(): Promise<void> }>();
 
 	function outbox(addr: string, conversation: Conversation): Outbox {
@@ -1851,6 +1893,9 @@ export async function startTelegram(
 							.catch((error: unknown) =>
 								console.error(`[pclaw] couldn't update a live location: ${error instanceof Error ? error.message : String(error)}`),
 							);
+					} else if (update.callback_query !== undefined) {
+						// Off the poll loop: applying a list can take a while.
+						void handleButton(update.callback_query).catch((error: unknown) => console.error("[pclaw] couldn't handle a Telegram button", error));
 					} else if (update.message_reaction !== undefined) {
 						await handleReactionUpdate(update.message_reaction).catch((error: unknown) =>
 							console.error("[pclaw] couldn't handle a Telegram reaction", error),
@@ -1874,6 +1919,7 @@ export async function startTelegram(
 		api,
 		stop: async () => {
 			unregisterFiles();
+			unregisterCards?.();
 			unregisterProgress();
 			abort.abort();
 			albumBuffer.stop();

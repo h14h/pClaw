@@ -31,7 +31,7 @@ Inbox triage (summarize, label, archive, draft replies) and invoices generated i
 
 ## 4. Budgeting with Monarch
 
-Monarch has an official MCP server, so pclaw reads it directly (`src/extensions/mcp.ts`), in the owner's DMs only. Changing anything there waits for a real approval step.
+Monarch has an official MCP server, so pclaw reads it directly (`src/extensions/mcp.ts`), in the owner's DMs only. It can also suggest categories, tags, notes, review status, and rules (`src/extensions/monarch.ts`): the owner gets a list with an Approve button, and code applies it on their tap. Deleting, merging, accounts, budgets, and goals are left out.
 
 ## 5. Passwords and payments
 
