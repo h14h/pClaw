@@ -6,6 +6,7 @@ import { type Config, resolveSessionResetPolicy } from "./config.ts";
 import { distillEpisode, extractSessionTranscript } from "./episodes.ts";
 import type { JobStore } from "./extensions/jobs.ts";
 import { Workers } from "./extensions/workers.ts";
+import { privateBefore } from "./private-answers.ts";
 import { scopeForAddress } from "./search-index.ts";
 
 const CHECK_MS = 60_000;
@@ -153,13 +154,16 @@ export function startSessionKeeper(
 				// 1. Flush any unreviewed conversation turns into notes.md before resetting.
 				await agent.flushMemory(id, context);
 
-				// 2. Distill episode summary from the ended session (skipping trivial noise).
+				// 2. Distill episode summary from the ended session (skipping trivial noise). A connected app may have been
+				// read before a summary cut the context short, so ask the whole history.
 				let savedTitle: string | undefined;
-				if (transcript.lines.length > 0) {
+				const startsPrivate = await privateBefore((query, limit, cursor, ctx) => conversation.entries(query, limit, cursor, ctx), active[0]!.id, context);
+				const lines = startsPrivate ? extractSessionTranscript(active, true).lines : transcript.lines;
+				if (lines.length > 0) {
 					const distilled = await distillEpisode({
 						models: options.models,
 						config: options.config,
-						transcript: transcript.lines.join("\n\n"),
+						transcript: lines.join("\n\n"),
 						prompts: agent.prompts,
 						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
 					});

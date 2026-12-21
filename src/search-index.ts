@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { STRIP_GUIDANCE } from "./decisions.ts";
 import { redactCoordinates, STRIP_LOCATION } from "./location.ts";
+import { dropQuotes, privateBefore, privateTracker } from "./private-answers.ts";
 import { Routes } from "./routes.ts";
 import type { UserRegistry } from "./users.ts";
 
@@ -505,6 +506,8 @@ export class SearchIndex {
 		`);
 
 		let cursor: Cursor | undefined;
+		// What pclaw said after reading a connected app isn't indexed: every channel's recall reads this.
+		let isPrivate: ReturnType<typeof privateTracker> | undefined;
 		const sharedScope = !userId.startsWith("conv:");
 		do {
 			const query =
@@ -513,15 +516,17 @@ export class SearchIndex {
 					: { order: "ascending" as const };
 			const page = await conversation.entries(query, 200, cursor, context);
 			if (page.items.length > 0) {
+				isPrivate ??= privateTracker(await privateBefore((q, limit, at, ctx) => conversation.entries(q, limit, at, ctx), page.items[0]!.id, context));
 				this.#db.exec("BEGIN");
 				try {
 					for (const entry of page.items) {
 						const entryNum = Number(entry.id);
 						if (entryNum > watermark) watermark = entryNum;
+						const hidden = isPrivate(entry);
 						// For shared scopes (same user across forks), skip inherited parent entries so they aren't indexed twice.
 						if (sharedScope && entry.conversationId !== conversationId) continue;
 						const extracted = extractSearchDoc(entry);
-						if (extracted === undefined) continue;
+						if (extracted === undefined || (hidden && extracted.who !== "them")) continue;
 						const res = insertDoc.run(
 							`entry:${convKey}:${entryNum}`,
 							userId,
@@ -532,7 +537,7 @@ export class SearchIndex {
 							extracted.who,
 							extracted.timestamp,
 							extracted.title,
-							extracted.body,
+							hidden ? dropQuotes(extracted.body) : extracted.body,
 						);
 						if (Number(res.changes) > 0) indexed++;
 					}

@@ -87,6 +87,8 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 | `speechUrl` | | unset (optional local speech server) |
 | `statusUrl` | `PCLAW_STATUS_URL` | unset (status lines for model failures are plain ones) |
 | `statusModel` | `PCLAW_STATUS_MODEL` | `lfm3` |
+| `mcpServers` | | unset (apps pclaw can read; see below) |
+| `dashboardUrl` | | `t3RedirectUri`'s site, then this machine |
 | `decisionHoldout` | | `0.2` (share of decisions logged but not shown) |
 | `dashboardPort` | `PCLAW_DASHBOARD_PORT` | `7421` |
 | `pagesUrl` | | the dashboard's `/pages` |
@@ -95,6 +97,21 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 | `timeZone` | `PCLAW_TZ` | the machine's time zone |
 | `discordToken` | `DISCORD_TOKEN` | set by `pnpm setup` |
 | `discordOwnerId` | `PCLAW_DISCORD_OWNER_ID` | set when you first DM it |
+
+`mcpServers` connects apps that have a remote MCP server, such as Monarch:
+
+```json
+"mcpServers": {
+	"monarch": {
+		"name": "Monarch",
+		"url": "https://api.monarch.com/mcp",
+		"scope": "mcp:read",
+		"about": "their finances: accounts, transactions, spending, budgets"
+	}
+}
+```
+
+Restart pclaw, then open `/connect/monarch` on the dashboard to sign in. pclaw only uses tools the app marks read-only (`allowTools` adds others by name), only in your own DMs, and keeps what it says about them out of notes, session summaries, and recall. Bots with `users` don't get apps.
 
 `PCLAW_HOME` moves the whole `~/.pclaw` directory.
 
@@ -105,7 +122,7 @@ Two models, split the way [exe.dev's "run fewer agents"](https://blog.exe.dev/et
 pclaw runs on [Pi Durable](https://earendil.com/posts/pi-durable/), a harness that writes every message, model turn, and tool call to SQLite before acting on it. If the process dies mid-reply, it picks up where it stopped. Follow-ups and worker runs are durable tasks; a worker cut off by a restart resumes its session.
 
 - `src/prompts/front.md` is the front model's system prompt: how pclaw talks (built from real Instinct conversations) and how it works. `src/prompts/worker.md` is added to every worker's instructions. Both are read on every request, so edits apply right away. The dashboard's settings page edits every markdown file here and in the workers' skills. `src/prompts/formatting/<app>.md` holds each app's etiquette (what renders, how long a message can be) for Discord and the terminal. The front model gets the one for the app the conversation is on, as the very last part of its prompt, so the voice stays the same everywhere and only the etiquette changes.
-- `src/extensions/` holds the tools, one extension each: notes, follow-ups, workers.
+- `src/extensions/` holds the tools, one extension each: notes, follow-ups, workers, connected apps.
 - `sites/pages/` is the one page system every bot shares: an Astro site, the `page` CLI workers build with, and the `page` skill (`skills/page/`: `SKILL.md` for the steps, `EDITORIAL.md` for how a page reads). Same outline, rules, review and lint for every bot. What differs is a brand pack in `brands/<name>/` (`config.pagesBrand`, default `pinchy`): the look (`brand.ts`, the mark, `theme.css`) and the voice (`VOICE.md`, and `POLISH.md`, the second polish pass). Published pages are checked for anything loading from outside the page, then served by pclaw at `/pages/`. To put pages somewhere else (a subdomain, a public host), set `pagePublisher` to a command that takes `<slug> <dir>` and prints the URL; that's where deployment specifics live, outside pclaw. On a CPU without AVX2, run `sites/pages/bin/page.mjs setup` once so Astro uses its WebAssembly compiler.
 - `pnpm prose-lab` tunes how the front model writes. `pnpm prose-lab extract <entry id>...` saves moments from your own conversation as scenarios. `pnpm prose-lab run live my-try --runs 3` replays each one with every prompt variant you name and checks the reply the way Discord shows it (tables, headings, bold, length, links). A second model scores how natural, tight, and complete each reply is. Variants are folders of `front.md` plus `discord.md` in `~/.pclaw/prose-lab/variants/`. `live` is the current prompts and `none` is no prompt at all. Results land in `~/.pclaw/prose-lab/runs/`, with every reply side by side in `replies.md`. Everything stays under `~/.pclaw`, since it's your conversations.
 - `pnpm prose-lab serve` does the same from a web page (port 7423, `deploy/prose-lab.service`): paste two system prompts, pick scenarios or type your own messages, and read both sets of replies side by side with their checks and judge scores. `pnpm --filter prose-lab-web build` rebuilds the page. Runs are saved in `~/.pclaw/prose-lab/web/`.

@@ -29,6 +29,7 @@ import { recallExtension } from "./extensions/recall.ts";
 import { type Notes, notesExtension, type NotesResolver } from "./extensions/notes.ts";
 import { crossClientHint, formattingExtension, soulExtension } from "./extensions/soul.ts";
 import { createJobs, type GuideInput, JobStore, type Jobs, t3Backend } from "./extensions/jobs.ts";
+import { type McpApps, mcpApps } from "./extensions/mcp.ts";
 import { t3Extension } from "./extensions/t3.ts";
 import {
 	type Decisions,
@@ -56,6 +57,8 @@ export type Agent = {
 	harness: Harness;
 	/** Real work in T3 threads, and the hints that guide it. */
 	jobs: Jobs;
+	/** Apps the owner connects (config.mcpServers). Absent without any, and in multi-user mode. */
+	apps?: McpApps;
 	/** Whether T3 / Jobs are enabled for this agent. */
 	t3Enabled: boolean;
 	/** Canonical multi-user registry (`users.enabled === false` in single-owner mode). */
@@ -522,7 +525,19 @@ export async function openAgent(
 		);
 	}
 
-	if (hasDeferredTools) registerDefault(createToolSearchExtension());
+	// Registered but not a default: channelAgentChange selects it for the owner's DMs only.
+	const apps =
+		users.enabled || Object.keys(config.mcpServers ?? {}).length === 0
+			? undefined
+			: mcpApps({
+					config,
+					dir: options.homeDir === undefined ? paths.mcp : join(options.homeDir, "mcp"),
+					onChange: (extension) => registry.install(extension),
+				});
+	const appsExtension = apps?.extension();
+	if (appsExtension !== undefined) registry.install(appsExtension);
+
+	if (hasDeferredTools || apps !== undefined) registerDefault(createToolSearchExtension());
 
 	// Opt-in per-channel extensions (e.g. future `matrix` client tools) live in the registry but are only attached
 	// to matching channel conversations via `channelAgentChange(address)`.
@@ -562,10 +577,13 @@ export async function openAgent(
 			);
 			if (!canPublishRemotePage) removedTools.push(...pageTools);
 		}
-		const addedExtensions = channel === undefined ? undefined : channelExtMap.get(channel);
+		const addedExtensions = [
+			...((channel === undefined ? undefined : channelExtMap.get(channel)) ?? []),
+			...(appsExtension !== undefined && apps?.isOwnerDm(address) === true ? [appsExtension] : []),
+		];
 		return {
 			...(removedTools.length > 0 ? { tools: { remove: removedTools } } : {}),
-			...(addedExtensions !== undefined && addedExtensions.length > 0 ? { extensions: { add: addedExtensions } } : {}),
+			...(addedExtensions.length > 0 ? { extensions: { add: addedExtensions } } : {}),
 		};
 	}
 
@@ -576,7 +594,7 @@ export async function openAgent(
 			models,
 			registry,
 			settings: {
-				...(channelExtMap.size > 0 ? { extensions: defaultExtensions } : {}),
+				...(channelExtMap.size > 0 || apps !== undefined ? { extensions: defaultExtensions } : {}),
 				retry: { maxRetries: 3, ...(options.retryDelayMs === undefined ? {} : { baseDelayMs: options.retryDelayMs }) },
 				toolExecution: "parallel",
 				compaction: { keepRecentTokens: config.keepRecentTokens },
@@ -698,9 +716,11 @@ export async function openAgent(
 	}
 
 	harness.resume();
+	void apps?.refresh();
 	return {
 		harness,
 		jobs,
+		...(apps === undefined ? {} : { apps }),
 		t3Enabled,
 		users,
 		sandboxes,

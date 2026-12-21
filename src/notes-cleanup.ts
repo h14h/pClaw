@@ -7,6 +7,7 @@ import { AssistantEntry, type EntryRecord } from "@earendil-works/pi-durable";
 import type { Agent } from "./agent.ts";
 import { type Config, writePrivate } from "./config.ts";
 import { conversationText, NotesUpdate } from "./extensions/memory.ts";
+import { privateBefore } from "./private-answers.ts";
 import type { Notes } from "./extensions/notes.ts";
 import { type PromptResolver, readPrompt } from "./prompts.ts";
 import type { UserRegistry } from "./users.ts";
@@ -143,7 +144,9 @@ export async function daySince(
 				}
 			}
 		}
-		const { lines } = conversationText(recent);
+		const first = recent[0];
+		const startsPrivate = first !== undefined && (await privateBefore((query, limit, cursor, ctx) => conversation.entries(query, limit, cursor, ctx), first.id, context));
+		const { lines } = conversationText(recent, startsPrivate);
 		if (lines.length > 0) parts.push(`## ${address}\n\n${lines.join("\n\n")}`);
 	}
 	let conversation = parts.join("\n\n");

@@ -19,6 +19,7 @@ import type { Config } from "../config.ts";
 import { STRIP_GUIDANCE } from "../decisions.ts";
 import { type PromptResolver, readPrompt } from "../prompts.ts";
 import { redactCoordinates, STRIP_LOCATION } from "../location.ts";
+import { dropQuotes, privateBefore, privateTracker } from "../private-answers.ts";
 import { STRIP_CROSS_CLIENT } from "../search-index.ts";
 import type { Notes, NotesResolver } from "./notes.ts";
 
@@ -53,21 +54,26 @@ const textOf = (message: Message): string =>
 		? message.content
 		: message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
-/** What the person and pclaw said to each other, oldest first. Tool calls, reports, and follow-ups are left out. */
-export function conversationText(entries: readonly EntryRecord[]): { lines: string[]; lastAt?: number } {
+/**
+ * What the person and pclaw said to each other, oldest first. Tool calls, reports, and follow-ups are left out, and so
+ * is what pclaw said after reading a connected app (src/private-answers.ts). `startsPrivate`: it had before the first entry.
+ */
+export function conversationText(entries: readonly EntryRecord[], startsPrivate = false): { lines: string[]; lastAt?: number } {
 	const lines: string[] = [];
 	let lastAt: number | undefined;
+	const isPrivate = privateTracker(startsPrivate);
 	for (const entry of entries) {
+		const hidden = isPrivate(entry);
 		const message = entry.model?.[0];
 		if (message === undefined) continue;
 		if ("timestamp" in message && typeof message.timestamp === "number") lastAt = Math.max(lastAt ?? 0, message.timestamp);
 		let line: string | undefined;
 		if (UserEntry.is(entry) && message.role === "user") {
 			const text = textOf(message).replace(STRIP_GUIDANCE, "").replace(STRIP_CROSS_CLIENT, "").replace(STRIP_LOCATION, "").trim();
-			if (!INTERNAL.test(text)) line = `them: ${text}`;
+			if (!INTERNAL.test(text)) line = `them: ${hidden ? dropQuotes(text) : text}`;
 		} else if (AssistantEntry.is(entry) && message.role === "assistant") {
 			const text = textOf(message).trim();
-			if ((message as AssistantMessage).stopReason !== "error" && text !== "" && !text.startsWith("NO_REPLY")) line = `pclaw: ${text}`;
+			if ((message as AssistantMessage).stopReason !== "error" && text !== "" && !text.startsWith("NO_REPLY") && !hidden) line = `pclaw: ${text}`;
 		}
 		// Notes never get precise coordinates; a town is as close as they go.
 		if (line !== undefined) line = redactCoordinates(line);
@@ -181,7 +187,8 @@ export async function flushMemory(
 	);
 	if (last === undefined) return { added: [], removed: [] };
 
-	const { lines } = conversationText(fresh);
+	const startsPrivate = await privateBefore((query, limit, cursor, ctx) => conversation.entries(query, limit, cursor, ctx), fresh[0]?.id ?? last, context);
+	const { lines } = conversationText(fresh, startsPrivate);
 	const userNotes = await resolveNotes(harness, conversationId, context);
 	if (userNotes === undefined) {
 		await conversation.commit(async (tx) => {
@@ -260,7 +267,8 @@ export function memoryExtension(options: {
 						reviewed,
 						context,
 					);
-					const { lines, lastAt } = conversationText(fresh);
+					const startsPrivate = last !== undefined && (await privateBefore((query, limit, cursor, ctx) => runtime.entries(query, limit, cursor, ctx), fresh[0]?.id ?? last, context));
+					const { lines, lastAt } = conversationText(fresh, startsPrivate);
 
 					if (last === undefined) {
 						await checkAgainAt(now + Math.min(CHECK_MS, options.quietMs));

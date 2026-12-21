@@ -28,6 +28,8 @@ export const paths = {
 	workerSessions: join(home, "worker-sessions"),
 	/** T3 Code OAuth pairing (client id, tokens, pending PKCE state). 0600, never shown to models. */
 	t3Auth: join(home, "t3.json"),
+	/** Sign-ins for connected apps, one file each. 0600, never shown to models. */
+	mcp: join(home, "mcp"),
 	/** Jobs and where they stand. */
 	jobs: join(home, "jobs.json"),
 	/** Every decision-model call, what was shown, and what happened next. See docs/decision-evals.md. */
@@ -65,6 +67,19 @@ export interface UserConfig {
 	pagesCode?: string;
 	sandbox?: UserSandboxConfig;
 }
+
+export type McpServerConfig = {
+	/** What the owner calls it, e.g. "Monarch". */
+	name: string;
+	/** The server's MCP address. */
+	url: string;
+	/** OAuth scopes to ask for, space-separated. Ask for read access only where the server offers it. */
+	scope?: string;
+	/** What it's good for, in a few words, so the front model knows when to look there. */
+	about?: string;
+	/** Tools to offer even though the server doesn't mark them read-only. Check what they do first. */
+	allowTools?: string[];
+};
 
 export type SessionResetClientConfig = {
 	idleMinutes?: number | null;
@@ -219,6 +234,13 @@ export type Config = {
 	t3Url: string;
 	/** OAuth redirect URI for T3 pairing, as the browser reaches the dashboard. Defaults to the local dashboard. */
 	t3RedirectUri?: string;
+	/**
+	 * Apps the owner connects for pclaw to read, by id (`{"monarch": {...}}`). Each is a remote MCP server. They're only
+	 * available in the owner's own DMs, and only for tools that can't change anything. Ignored in multi-user mode.
+	 */
+	mcpServers?: Record<string, McpServerConfig>;
+	/** The dashboard's address as the owner's browser reaches it. Defaults to t3RedirectUri's site, then this machine. */
+	dashboardUrl?: string;
 	/** Let pclaw send messages into T3 threads on the owner's behalf. Off until the owner turns it on. */
 	t3AllowSend: boolean;
 	/** Project for T3 worker threads (`workerProvider: "t3"`), launched in a fresh worktree. Unset: workers launch scratch threads. */
@@ -310,6 +332,12 @@ export const defaults: Config = {
 export function isT3Enabled(config: Pick<Config, "allowT3" | "t3Url">): boolean {
 	if (config.allowT3 === false) return false;
 	return typeof config.t3Url === "string" && config.t3Url.trim() !== "";
+}
+
+/** The dashboard's address as the owner's browser reaches it, without a trailing slash. */
+export function dashboardUrl(config: Pick<Config, "dashboardUrl" | "t3RedirectUri" | "dashboardPort">): string {
+	const url = config.dashboardUrl ?? (config.t3RedirectUri === undefined ? undefined : new URL(config.t3RedirectUri).origin) ?? `http://127.0.0.1:${config.dashboardPort}`;
+	return url.replace(/\/$/, "");
 }
 
 /** Resolve the root directory for published static pages. */

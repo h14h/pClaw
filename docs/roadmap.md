@@ -31,7 +31,7 @@ Inbox triage (summarize, label, archive, draft replies) and invoices generated i
 
 ## 4. Budgeting with Monarch
 
-Monarch has no official API. Start with the browser, then decide whether its unofficial API is worth depending on.
+Monarch has an official MCP server, so pclaw reads it directly (`src/extensions/mcp.ts`), in the owner's DMs only. Changing anything there waits for a real approval step.
 
 ## 5. Passwords and payments
 

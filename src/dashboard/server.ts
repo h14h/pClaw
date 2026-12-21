@@ -25,6 +25,7 @@ import { PUBLISHED, PUBLISHED_SITE, SLUG } from "../pages.ts";
 import { mimeTypeFor, resolveSafeFile, SECURITY_HEADERS } from "../../sites/pages/lib/static-handler.mjs";
 import { paths } from "../config.ts";
 import { completePairing } from "../t3-client.ts";
+import { serveConnect } from "./connect.ts";
 import { FileError } from "./files.ts";
 import { SettingsError, settingsApi } from "./settings.ts";
 import type {
@@ -420,6 +421,7 @@ export async function startDashboard(
 		try {
 			const path = new URL(request.url ?? "/", "http://x").pathname;
 			if (await write(request, response, path)) return;
+			if (await serveConnect(agent.apps, request, response)) return;
 			if (request.method !== "GET") return void response.writeHead(405).end();
 			if (path === "/t3/callback") {
 				// T3 sends the owner's browser here after they approve pclaw's MCP pairing.

@@ -4,6 +4,7 @@ import { AssistantEntry, type EntryRecord, UserEntry } from "@earendil-works/pi-
 import type { Config } from "./config.ts";
 import { STRIP_GUIDANCE } from "./decisions.ts";
 import { redactCoordinates, STRIP_LOCATION } from "./location.ts";
+import { dropQuotes, privateTracker } from "./private-answers.ts";
 import { type PromptResolver, readPrompt } from "./prompts.ts";
 import { type EpisodeRecord, STRIP_CROSS_CLIENT } from "./search-index.ts";
 import { stamp } from "./time.ts";
@@ -34,8 +35,11 @@ const textOf = (message: Message): string =>
 		? message.content
 		: message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
-/** Extract human-facing turns and worker findings from an active session's entries. */
-export function extractSessionTranscript(entries: readonly EntryRecord[]): SessionTranscript {
+/**
+ * Extract human-facing turns and worker findings from an active session's entries. Once a connected app was read
+ * (src/private-answers.ts; `startsPrivate`: before the first entry), only what the person said is included.
+ */
+export function extractSessionTranscript(entries: readonly EntryRecord[], startsPrivate = false): SessionTranscript {
 	const lines: string[] = [];
 	let humanTurns = 0;
 	let startedAt: number | undefined;
@@ -52,7 +56,9 @@ export function extractSessionTranscript(entries: readonly EntryRecord[]): Sessi
 		}
 	};
 
+	const isPrivate = privateTracker(startsPrivate);
 	for (const entry of entries) {
+		const hidden = isPrivate(entry);
 		const message = entry.model?.[0];
 		if (message === undefined) continue;
 		const ts = "timestamp" in message && typeof message.timestamp === "number" ? message.timestamp : undefined;
@@ -70,7 +76,7 @@ export function extractSessionTranscript(entries: readonly EntryRecord[]): Sessi
 					recordSpan(Number(entry.id), ts);
 				}
 			} else if (cleaned !== "" && !INTERNAL_SKIP_RE.test(cleaned)) {
-				line = `them: ${cleaned}`;
+				line = `them: ${hidden ? dropQuotes(cleaned) : cleaned}`;
 				humanTurns++;
 				recordSpan(Number(entry.id), ts);
 			}
@@ -83,6 +89,7 @@ export function extractSessionTranscript(entries: readonly EntryRecord[]): Sessi
 			}
 		}
 
+		if (hidden && line?.startsWith("them: ") !== true) line = undefined;
 		if (line !== undefined) {
 			line = redactCoordinates(line);
 			lines.push(line.length > MESSAGE_LIMIT ? `${line.slice(0, MESSAGE_LIMIT)} [...]` : line);
