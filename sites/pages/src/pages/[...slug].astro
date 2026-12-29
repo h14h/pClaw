@@ -1,7 +1,7 @@
 ---
 import { getCollection, render } from "astro:content";
 import ReportLayout from "@layouts/ReportLayout.astro";
-import Table from "@components/mdx/Table.astro";
+import { Comparison, Entry, Table } from "@components/mdx";
 import { normalizePageSlug } from "@lib/urls";
 
 export async function getStaticPaths() {
@@ -27,5 +27,5 @@ const { Content, headings } = await render(entry);
   tags={entry.data.tags}
   headings={headings}
 >
-  <Content components={{ table: Table }} />
+  <Content components={{ table: Table, Entry, Comparison }} />
 </ReportLayout>

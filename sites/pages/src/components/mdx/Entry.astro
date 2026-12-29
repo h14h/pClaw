@@ -1,0 +1,16 @@
+---
+// collection-layout.mjs groups the original Markdown heading and metadata into a
+// header, followed by the Figure and the body. Astro still owns heading IDs.
+interface Props {
+  score?: string;
+}
+
+const { score } = Astro.props;
+---
+
+<section class="entry @container">
+  <div class="entry-layout">
+    <slot />
+    {score && <p class="entry-score font-medium tabular-nums text-stone-900 dark:text-stone-100">{score}</p>}
+  </div>
+</section>
