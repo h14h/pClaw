@@ -19,9 +19,14 @@ interface Props {
   zoom?: boolean;
   /** The opening image, on screen at first load: fetched first (eager, high priority) instead of lazily. */
   priority?: boolean;
+  /** Keep this credit beside the image even if the whole collection shares it. */
+  inlineCredit?: boolean;
+  /** Set by the collection layout at build time. */
+  inEntry?: boolean;
+  groupedCredit?: boolean;
 }
 
-const { src, alt, caption, credit, href, background, zoom = true, priority = false } = Astro.props;
+const { src, alt, caption, credit, href, background, zoom = true, priority = false, inEntry, groupedCredit } = Astro.props;
 
 const images = import.meta.glob<{ default: ImageMetadata }>(
   "/src/content/pages/*/img/*.{jpg,jpeg,png,webp,gif,avif}",
@@ -45,7 +50,9 @@ const portrait = ratio < 1;
 const r = Number(ratio.toFixed(4));
 // The text column: 44rem from 48rem up, 32px gutters from 40rem, 20px gutters below.
 const column = ["(min-width: 48rem) 44rem", "(min-width: 40rem) calc(100vw - 4rem)", "calc(100vw - 2.5rem)"];
-const fallback = portrait
+const fallback = inEntry
+  ? ["(min-width: 62rem) 11rem", "(min-width: 40rem) min(19vw, 11rem)", "clamp(4.75rem, 25vw, 7rem)"]
+  : portrait
   ? column.map((slot) => {
       const [, media, size] = /^(\([^)]*\) )?(.*)$/.exec(slot)!;
       return `${media ?? ""}min(${size}, ${(34 * r).toFixed(2)}rem, ${(65 * r).toFixed(2)}vh)`;
@@ -57,7 +64,7 @@ const sizes = (priority ? fallback : ["auto", ...fallback]).join(", ");
 const loading = priority ? "eager" : "lazy";
 const fetchpriority = priority ? "high" : undefined;
 
-const widths = [480, 800, 1200, 1600].filter((w) => w < image.width);
+const widths = (inEntry ? [112, 176, 352, 480, 800, 1200, 1600] : [480, 800, 1200, 1600]).filter((w) => w < image.width);
 widths.push(Math.min(image.width, 1600));
 
 // The viewer's sources: the same widths as the page plus the full image (up to 4096px, so a panorama keeps its
@@ -131,11 +138,11 @@ const figureStyle = portrait
     )}
   </Frame>
   {(caption || credit) && (
-    <figcaption class="mt-2.5 text-base/6 text-pretty text-stone-600 sm:text-sm/6 dark:text-stone-400">
+    <figcaption hidden={groupedCredit && !caption} class="mt-2.5 text-base/6 text-pretty text-stone-600 sm:text-sm/6 dark:text-stone-400">
       {caption && <span data-caption>{caption}</span>}
-      {caption && credit && <span aria-hidden="true" class="px-1.5 text-stone-400 pointer-coarse:hidden dark:text-stone-500">·</span>}
+      {caption && credit && !groupedCredit && <span aria-hidden="true" class="px-1.5 text-stone-400 pointer-coarse:hidden dark:text-stone-500">·</span>}
       {credit && (
-        <span class="pointer-coarse:block">
+        <span hidden={groupedCredit} class="pointer-coarse:block">
           {href ? (
             <a
               href={href}

@@ -58,6 +58,25 @@ test("page lint: a page that follows EDITORIAL.md passes clean", () => {
 	assert.ok(GOOD.includes("above the river"));
 });
 
+test("collections and galleries can lead with picks, with an optional linked score table", () => {
+	const photo = '<Figure src="img/a.jpg" alt="Cover" credit="Publisher" href="https://x/a" />';
+	const picks = ["North", "South", "West"].map((name) => `<Entry>\n\n### ${name}\n\n${photo}\n\nA short description.\n\n</Entry>`).join("\n\n");
+	const table = "| Book | Score |\n| --- | --- |\n| [North](#north) | 9 |\n| [South](#south) | 8 |\n| [West](#west) | 7 |";
+	const page = (body: string) => GOOD.slice(0, GOOD.indexOf("Self-guided.")) + body + "\n\n" + GOOD.slice(GOOD.indexOf("<Sources"));
+	const comparison = `<Comparison summary="Compare scores">\n\n${table}\n\n</Comparison>`;
+	assert.deepEqual(lintPage(page(`${comparison}\n\n## Books\n\n${picks}`)), []);
+	assert.deepEqual(lintPage(page(`<Gallery>\n${photo}\n${photo}\n</Gallery>`)), []);
+	assert.match(lintPage(page(`${table}\n\n${picks}`)).join("\n"), /jump table repeats/);
+	assert.deepEqual(lintPage(page(`Prices in dollars.\n\n${table.replace("Score", "Price")}\n\n${picks}`)), []);
+	assert.match(lintPage(page(`<StatGrid>\n</StatGrid>\n\n${picks}`)).join("\n"), /bury the first item/);
+	assert.match(lintPage(page(picks.replace("### North", "North"))).join("\n"), /Entry 1 needs/);
+	assert.match(lintPage(page(picks.replace(photo, `${photo}\n${photo}`))).join("\n"), /Entry 1 has several images/);
+	assert.match(lintPage(page(comparison.replace(' summary="Compare scores"', ""))).join("\n"), /specific summary/);
+	assert.match(lintPage(page(picks.replace(' credit="Publisher"', ""))).join("\n"), /has no credit/);
+	// Large decision tables need horizontal space, even when all values are short.
+	assert.deepEqual(lintPage(page("Prices include tax.\n\n| Model | Price | RAM | Disk | Ports |\n| --- | --- | --- | --- | --- |\n| A | $5 | 1 | 2 | 3 |")), []);
+});
+
 test("page lint: frontmatter (verdict subtitle, share-card summary)", () => {
 	assert.match(breakIt('subtitle: "Take two days if you can and sleep in Flåm."\n', "").join("\n"), /No subtitle/);
 	const long = breakIt('summary: "Oslo to Bergen by train, fjord boat and bus. Five legs in about 12 hours."', `summary: "${"x".repeat(170)}"`);
@@ -177,6 +196,8 @@ else {
 		assert.match(prompt, /Recalculate every threshold or total that supports a recommendation against each applicable rate and the reader's likely use\./);
 		assert.match(prompt, /Check that the subtitle, summary, and table give the same answer as the body; that each cited comparative verdict covers the models or generations the source actually tested; that deals name the qualifying configuration and deadlines a time zone and inclusive end; and that every explicit ask in the brief is met or plainly marked unmet/);
 		assert.match(prompt, /Mark a material omission or contradiction MUST FIX\./);
+		assert.match(prompt, /Use Entry for repeated recommendations and Comparison for an optional index/);
+		assert.match(prompt, /Keep a table that answers the question visible/);
 		assert.ok(prompt.indexOf("1. Decisions first") < prompt.indexOf("3. Then the copy"));
 		assert.match(prompt, /^DECISIONS$/m);
 		assert.match(prompt, /Review only; do not edit, create or delete any file\./);
@@ -237,5 +258,7 @@ test("page skill: EDITORIAL.md is the one source of editorial rules; workflow ru
 	assert.match(editorial, /Fjord Tours' "From 2,698 NOK" was the cheapest of 32 routes; Oslo → Bergen one way was 3,131 NOK\./);
 	// Every bot's workers get the same order in their prompt
 	assert.match(PAGES_GUIDANCE, /save the request you were given, word for word, as `pages\/<slug>\/\.brief\.md`, then write/);
+	assert.match(PAGES_GUIDANCE, /--layout collection/);
+	assert.match(PAGES_GUIDANCE, /one per entry, galleries one per subject/);
 	assert.match(PAGES_GUIDANCE, /EDITORIAL\.md` rules in this bot's voice \(`page voice`\) -> `page polish <slug>` -> `page review <slug>`, then fix every MUST FIX yourself \(never inventing facts\) and reread the final page against `\.brief\.md`: for each requested decision, the subtitle, lead, share summary, decision table, and action section give the same one action, and any sale, booking, or cutoff date is confirmed at its link with time zone and configuration -> `page build <slug>` \(fix its WARN lines\)/);
 });

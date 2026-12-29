@@ -1,0 +1,14 @@
+---
+// An authored disclosure has a label. A generated one keeps its original
+// heading inside a native summary so existing fragment links still work.
+interface Props {
+  summary?: string;
+}
+
+const { summary } = Astro.props;
+---
+
+<details class="comparison" data-comparison>
+  {summary && <summary>{summary}</summary>}
+  <slot />
+</details>
