@@ -359,6 +359,7 @@ function runMusePolishStage({ cfg, stageName, skillPath, targetFile, instruction
     "- Preserve YAML frontmatter keys (`title`, `subtitle`, `date`, `updated`, `summary`, `tags`) and keep `date`/`updated` in ISO `YYYY-MM-DD` format.",
     "- NEVER invent facts, numbers, units, dates, URLs, or sources, and NEVER drop unique verdicts, numbers, units, dates, verified URLs, or sources (deleting duplicate prose restatements of figures already in StatGrid or a table is required).",
     "- NEVER remove, rename, or alter MDX `import` lines, code blocks, table numbers, or JSX/Svelte component tags and props (including `client:load` directives).",
+    "- Keep each Entry's heading, metadata, Figure and description together. Keep the comparison closed and its jump links in sync with headings. Do not add a lead to a collection or gallery.",
     "- Keep Markdown headings, links, and tables valid MDX.",
     "- Output a one-line confirmation when done.",
   ].join("\n");
@@ -446,9 +447,10 @@ function cmdReview(cfg, args) {
     "1. Decisions first. Read the original brief. Identify the two decisions the reader is most likely to act on. Verify them end to end. For \"current\" or \"buy now\" comparisons, open the maker's current lineup and confirm the exact generation, market, configuration, availability, and complete price. For itineraries, trace each day in order, including the evening stop, and flag backtracking, transfers, and dates the plan depends on. Recalculate every threshold or total that supports a recommendation against each applicable rate and the reader's likely use. Check that the subtitle, summary, and table give the same answer as the body; that each cited comparative verdict covers the models or generations the source actually tested; that deals name the qualifying configuration and deadlines a time zone and inclusive end; and that every explicit ask in the brief is met or plainly marked unmet, never claimed in the summary when only partly met. Mark a material omission or contradiction MUST FIX.",
     "2. Spot-check the riskiest remaining claims (prices, durations, dates, superlatives, \"from\"/\"up to\" figures, deal terms) against the URL the page cites. Quote what the source says. If you can't fetch it, or the figure may sit in a booking widget or page data your fetch doesn't show, say \"could not verify\"; never guess, and never call that \"not supported\".",
     "3. Then the copy: read page.mdx top to bottom as the reader would, and answer EDITORIAL.md's self-check. Look hardest at: the subtitle giving a verdict, the decision structure for this page type, facts said twice, numbers without scope or date, comparative judgments with no named basis, and captions that lean on page order.",
+    "Check the choice of components against the brief. Flag a collection that buries the first pick below introductions, stats or a second contents list. Use Entry for repeated recommendations and Comparison for an optional index. Keep a table that answers the question visible. Check score labels, totals and jump targets against the individual entries.",
     lint.length ? `4. Lint already flags these; repeat one only if it matters to the reader:\n${lint.map((w) => `   - ${w}`).join("\n")}` : "4. Lint flags nothing mechanical.",
     "",
-    "Rules: findings must be specific (quote the words, name the block) and fixable. Never invent a fact: a fix uses facts already on the page or quoted from a source you opened (name the URL). A missing current model, cheaper or newer offer, or broken route found that way is MUST FIX. Skip layout and styling; the template owns those.",
+    "Rules: findings must be specific (quote the words, name the block) and fixable. Never invent a fact: a fix uses facts already on the page or quoted from a source you opened (name the URL). A missing current model, cheaper or newer offer, or broken route found that way is MUST FIX. Leave CSS and visual styling to the template.",
     "",
     "Reply with exactly this plain-text shape and nothing else:",
     "DECISIONS",
@@ -502,10 +504,74 @@ function cmdReview(cfg, args) {
   }
 }
 
+const starters = {
+  article: `import { Callout, StatGrid, Stat, Details, Sources, Figure } from "@components/mdx";
+
+Explain how it works and what the reader needs to know first.`,
+  collection: `import { Entry, Comparison, Table, Figure, Sources } from "@components/mdx";
+
+{/* Omit this disclosure if the reader doesn't need a side-by-side comparison. */}
+<Comparison summary="Compare the choices">
+
+| Choice | Best for |
+| --- | --- |
+| [First choice](#first-choice) | Use case |
+| [Second choice](#second-choice) | Use case |
+
+</Comparison>
+
+## Recommendations
+
+<Entry>
+
+### First choice
+
+{/* Paste the Figure from page image here, after any short metadata line. */}
+
+Say who should pick this and what they give up.
+
+</Entry>
+
+<Entry>
+
+### Second choice
+
+{/* Paste the next Figure here. */}
+
+Give the reason someone would choose this instead.
+
+</Entry>`,
+  comparison: `import { Table, Details, Sources } from "@components/mdx";
+
+Explain what the totals include and when you checked them.
+
+<Table compact>
+
+| Choice | Configuration | Total | Offer ends |
+| --- | --- | --- | --- |
+| First choice | Configuration | Price | Deadline |
+| Second choice | Configuration | Price | Deadline |
+
+</Table>`,
+  gallery: `import { Gallery, Figure, Sources } from "@components/mdx";
+
+<Gallery>
+  {/* Paste the Figures from page image here, one per subject. */}
+</Gallery>`,
+  itinerary: `import { Entry, Figure, Details, Sources } from "@components/mdx";
+
+Give the route and the constraint that sets the order.
+
+## Day 1
+
+Give one route, its booking links and one evening stop.`,
+};
+
 function cmdInit(cfg, args) {
   let slug = null;
   let title = null;
   let force = false;
+  let layout = "article";
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -513,6 +579,10 @@ function cmdInit(cfg, args) {
       title = args[++i];
     } else if (arg.startsWith("--title=")) {
       title = arg.slice("--title=".length);
+    } else if (arg === "--layout" && i + 1 < args.length) {
+      layout = args[++i];
+    } else if (arg.startsWith("--layout=")) {
+      layout = arg.slice("--layout=".length);
     } else if (arg === "--force") {
       force = true;
     } else if (!arg.startsWith("-") && !slug) {
@@ -523,6 +593,7 @@ function cmdInit(cfg, args) {
   }
 
   validateSlug(slug);
+  if (!Object.hasOwn(starters, layout)) fail(`Unknown layout "${layout}". Choose ${Object.keys(starters).join(", ")}.`);
   const pageDir = join(cfg.pagesDir, slug);
   const indexPath = join(pageDir, "index.mdx");
   if (existsSync(indexPath) && !force) {
@@ -537,15 +608,11 @@ function cmdInit(cfg, args) {
 title: "${pageTitle.replace(/"/g, '\\"')}"
 subtitle: ""
 date: "${today}"
-summary: "Short one-sentence summary of what this page answers."
+summary: "Give the subject, scope and answer in one sentence."
 tags: []
 ---
 
-import { Callout, StatGrid, Stat, Details, Sources, Figure } from "@components/mdx";
-
-## Summary
-
-Lead with the answer.
+${starters[layout]}
 
 <Sources checked="${today}">
 1. [Source title, Publisher](https://example.com). What it supports, in a few words.
@@ -1316,7 +1383,9 @@ function printHelp() {
 Commands:
   setup                               Install the site's dependencies (once, and after upgrades)
   voice                               Print how this bot's pages sound (VOICE.md); draft in it
-  init <slug> [--title "..."]         Scaffold <work>/pages/<slug>/index.mdx
+  init <slug> [--title "..."] [--layout <name>]
+                                      Scaffold <work>/pages/<slug>/index.mdx
+                                      Layouts: ${Object.keys(starters).join(", ")}
   polish <slug>                       Two passes: unslop, then this bot's voice pass
   review <slug> [--brief-file <path>] Fresh review of decisions and copy against the brief and EDITORIAL.md
                                       (brief defaults to <slug>/.brief.md; prints findings, never edits)

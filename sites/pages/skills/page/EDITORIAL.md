@@ -2,9 +2,27 @@
 
 The one source of truth for how a page reads, shared by every bot: the same outline, rules and checks, so a page is equally good whoever writes it. Only the voice differs: each bot's is in its brand pack, and `page voice` prints it. SKILL.md has the commands. `page lint` checks the mechanical parts; `page review` checks the rest against this file and the voice.
 
+## Choose a layout before drafting
+
+Start from the reader's task. Mix these patterns when the brief calls for it.
+
+| Reader wants to | Default | First screen |
+| --- | --- | --- |
+| Browse recommendations, books, restaurants, products or places | `collection` | Verdict, at most one short scope line, then the first `<Entry>`. |
+| Choose between options on price, specs or availability | `comparison` | Verdict, basis of comparison, visible decision table. |
+| Look through examples or inspiration | `gallery` | A `<Gallery>` of distinct subjects with short captions. |
+| Follow a route or schedule | `itinerary` | Route and constraints, then days in chronological order. |
+| Understand a topic or check a claim | `article` | Narrow prose with a lead, then evidence. |
+
+For a collection, keep the first recommendation visible on a laptop. Skip introductions about the assignment, opening stat grids, methodology callouts and repeated sorting instructions. A useful scope line might read “8 histories and 8 works of fiction, published from 1906 to 2018.” Skip it when the title or verdict already says enough.
+
+Give a summary space only when it helps the reader decide. Omit a second list of the headings. If cross-entry comparison helps, put one linked table and its scoring key in a closed `<Comparison>` near the top. Keep the actual answer, safety warnings and deal terms visible. A primary comparison table stays open even when long.
+
+Each `<Entry>` gets a real Markdown heading. Use the same order for short metadata, one identifying image, a concrete reason to choose it and any tradeoff. Use the optional score only for a meaningful total with a stated scale. Keep criteria labels and their order consistent. Avoid per-entry cards, pills, extra headings or “tap to enlarge” instructions. The template handles spacing, dividers, responsive images and zoom.
+
 ## Page anatomy, in order
 
-Each block one job. Each block says something no other block says.
+For articles, use this sequence. For the other layouts, follow their opening above and use only blocks that add information. Every layout ends with sources.
 
 | Block | Job | Must NOT |
 | --- | --- | --- |
@@ -77,18 +95,20 @@ Most deductions came from here.
 - Each image sits right next to the section it shows.
 - Captions stand alone; the viewer shows them without the page. No "next photo", no leg or slide numbers, no "above" or "below". Name the place or thing.
 - One sentence, under 100 characters, one job: what to notice, or the fact it proves.
-- Credit = creator, then source and license ("Vincent / Wikimedia Commons, CC BY-SA 4.0"), plus `href` to the original page. Never repeat photo credits in Sources.
+- Credit = creator, then source and license ("Vincent / Wikimedia Commons, CC BY-SA 4.0"), plus `href` to the original page. Never repeat photo credits in Sources. The template can group identical credits from one cited document and keeps each full-size image's own link. Add `inlineCredit` to a Figure when attribution must appear next to it.
 - Carousel only when 3–6 views explain something one photo can't. At most 3 per page. A panorama or tall shot gets its own `<Figure>`.
 - Transparent diagrams, maps and logos: `background="paper"`.
 - The opening photo high on screen one gets `priority`. Only one.
 
 ## Components
 
-- Table: one job, short cells, headings of 1–2 words (under 14 characters). The name goes in column 1 ("1. Oslo S → Myrdal"); no standalone Rank column. Summary tables go in `<Table compact>`.
+- Table: one job, short cells, headings of 1–2 words (under 14 characters). The name goes in column 1 ("1. Oslo S → Myrdal"); no standalone Rank column. Use `<Table compact>` for short summaries of up to four columns. Wider comparisons scroll on small screens.
 - StatGrid: 2–4 stats, each with a `note` giving its scope.
 - Opening stats: keep one only if it changes what the reader does, and only with a source or date in its note.
 - Callout: at most 2–3, for real caveats (unverified, changed, risky). Never a copy of the prose.
 - Details: secondary material (methodology, raw IDs, add-ons).
+- Comparison: an optional jump table and scoring key. Link titles to the exact Markdown headings. A table with the main answer goes directly on the page.
+- Gallery: use for several different subjects the reader should see together. Reserve a carousel for several views of one subject.
 - Template components only. No page-local carousels, galleries, tabs or accordions.
 
 ## Voice
@@ -105,12 +125,12 @@ Write in this bot's voice: run `page voice` before drafting. Whatever the voice,
 Answer each yes or no. Any "no": fix it first.
 
 1. Does the subtitle give the verdict, not describe the page?
-2. Is the lead the first thing in the body, and does it say something the subtitle doesn't?
+2. Does the opening match the layout? For an article, is the lead first and useful? For a collection, is the first entry on screen one without a second contents list?
 3. Does the summary stand alone as share card text, under 160 characters?
 4. Does every stat have a scope note, and is each one a number the lead and table don't already give?
 5. Does every number say what it covers, at the source's own scope (route, date, "from", range)?
 6. Is every fact said once, in its best home?
-7. Does each table do one job, with short cells and short headings?
+7. Does each table do one job, with short cells and short headings? Is the main answer visible and any optional comparison collapsed, with correct links and matching scores?
 8. Does every caption stand alone in under 100 characters, with creator, license and link in the credit?
 9. Does each image sit next to the section it shows?
 10. Does each Sources entry link only "Title, Publisher", with a plain note of what it supports, and does `checked` match the latest check on the page?

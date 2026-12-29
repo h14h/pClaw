@@ -1102,7 +1102,7 @@ test("grug-pages Figure: portraits fit on screen, credits are 48px touch targets
 	assert.match(figure, /"\(min-width: 48rem\) 44rem", "\(min-width: 40rem\) calc\(100vw - 4rem\)", "calc\(100vw - 2\.5rem\)"/);
 
 	// Credit: own row and 48px target on coarse pointers, dot hidden there, inline for fine pointers, visible focus ring
-	assert.match(figure, /<span class="pointer-coarse:block">/);
+	assert.match(figure, /<span hidden=\{groupedCredit\} class="pointer-coarse:block">/);
 	assert.match(figure, /pointer-coarse:inline-flex pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:items-center/);
 	assert.match(figure, /pointer-coarse:hidden dark:text-stone-500">·/);
 	assert.match(figure, /focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent/);
@@ -1633,17 +1633,18 @@ test("grug-pages report: answer-first opening, Contents with nested legs and Sou
 	const css = readFileSync(new URL("../sites/pages/src/styles/global.css", import.meta.url), "utf8");
 	const skill = readFileSync(new URL("../sites/pages/skills/page/SKILL.md", import.meta.url), "utf8");
 
-	// Opening: 20px header padding and article gap on phones; tags are one muted line, not pills
+	// Tags share the muted date row when they fit and get a full line on phones.
 	assert.match(report, /<header class="border-b border-stone-950\/8 pb-5 sm:pb-7/);
 	assert.match(report, /<article class="prose mt-5 sm:mt-8">/);
-	assert.match(report, /<p class="mt-1\.5 text-sm\/5 text-pretty text-stone-500 dark:text-stone-400">\n\s*<span class="sr-only">Tags: <\/span>\{tags\.join\(", "\)\}/);
+	assert.match(report, /<p class="[^"]*max-sm:basis-full sm:border-l [^"]+">\n\s*<span class="sr-only">Tags: <\/span>\{tags\.join\(", "\)\}/);
 	assert.doesNotMatch(report, /rounded-md bg-stone-950\/5 px-2/);
 	// Published and updated dates are one text run ("25 Nov 2026, updated 26 Nov 2026"): no stranded separator
 	assert.match(report, /<time datetime=\{date\} class="whitespace-nowrap">\{formatDate\(date\)\}<\/time>\{updated && updated !== date && \(\n\s*<>, <span class="whitespace-nowrap">updated <time datetime=\{updated\}>\{formatDate\(updated\)\}<\/time><\/span><\/>/);
 	// Stats: two columns from a 20rem container (2×2 for four), 12/16px gaps, 20/28px values, dividers to match
 	assert.match(statGrid, /4: "@xs:grid-cols-2 @lg:grid-cols-4"/);
 	assert.match(statGrid, /grid grid-cols-1 gap-x-3 gap-y-4 @lg:gap-x-5/);
-	assert.match(stat, /<dd class="mt-1 text-xl\/7 font-semibold/);
+	assert.match(stat, /<dd class="mt-1">\s*<span class="block text-xl\/7 font-semibold/);
+	assert.match(stat, /\{note\}[\s\S]*<\/dd>/, "the scope note belongs to its definition");
 	assert.match(css, /@container \(width >= 20rem\) \{\n {4}\.stat-grid \.stat-item:nth-child\(2\) \{/);
 	// Contents: H2s with their H3s nested, plus the rendered Sources; shown at 3+ destinations or 6+ entries
 	assert.match(report, /const body = await Astro\.slots\.render\("default"\);/);

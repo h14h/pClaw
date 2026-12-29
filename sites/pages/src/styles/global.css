@@ -17,6 +17,7 @@
 @import "tailwindcss";
 /* The brand pack: palette, grain, the edges under the header and above the foot, and the section mark. */
 @import "@brand/theme.css";
+@import "./collections.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 

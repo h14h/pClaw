@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { defaults } from "./config.ts";
 import { editableFiles } from "./dashboard/files.ts";
@@ -50,6 +52,30 @@ test("page voice prints the brand's voice; an unknown brand names the ones there
 	// setup only installs dependencies, so it needs no brand; everything else does.
 	const cli = read("sites/pages/bin/page.mjs");
 	assert.match(cli, /await loadConfig\(\{ needsBrand: cmd !== "setup" \}\)/);
+});
+
+test("both workers scaffold the same page structures, with the primary comparison visible", (t) => {
+	const work = mkdtempSync(join(tmpdir(), "page-starters-"));
+	t.after(() => rmSync(work, { recursive: true, force: true }));
+	for (const brand of BRANDS) {
+		const root = join(work, brand);
+		const env = { ...process.env, ...pagesEnv(root, "/pages", brand), PAGES_CONFIG: "/nonexistent" };
+		const init = (layout: string) => {
+			const args = ["init", layout, ...(layout === "article" ? [] : ["--layout", layout])];
+			const result = spawnSync("page", args, { encoding: "utf8", env });
+			assert.equal(result.status, 0, result.stderr);
+			return readFileSync(join(root, "pages", layout, "index.mdx"), "utf8");
+		};
+		const picks = init("collection");
+		assert.match(picks, /<Comparison summary="[^"]+">[\s\S]+\[First choice\]\(#first-choice\)[\s\S]+<\/Comparison>[\s\S]+<Entry>\s+### First choice/);
+		assert.doesNotMatch(picks, /<StatGrid|## Summary/);
+		const buying = init("comparison");
+		assert.match(buying, /\| Choice \| Configuration \| Total \| Offer ends \|/);
+		assert.doesNotMatch(buying, /<Comparison|<Details/);
+		assert.match(init("gallery"), /<Gallery>/);
+		assert.match(init("itinerary"), /## Day 1/);
+		assert.doesNotMatch(init("article"), /## Summary|<Entry>|<Gallery>/);
+	}
 });
 
 test("without AVX2, astro loads its WebAssembly compiler: the preload hides only the native binary", () => {

@@ -3,6 +3,7 @@
 // `page lint` and `page build` print these next to the carousel warnings.
 
 import { readAttrs } from "./carousel.mjs";
+import { isRanking } from "./collection-layout.mjs";
 
 export const CAPTION_MAX = 100;
 export const SUMMARY_MAX = 160;
@@ -88,7 +89,8 @@ function tables(body) {
     const before = lines.slice(0, i).join("\n");
     const lastOpen = before.lastIndexOf("<Table");
     const compact = lastOpen >= 0 && !before.slice(lastOpen).includes("</Table>") && /<Table\b[^>]*\bcompact\b/.test(before.slice(lastOpen));
-    found.push({ header, rows, compact });
+    const linked = rows.length >= 3 && lines.slice(i + 2, j).every((line) => /^\s*\|\s*\[[^\]]+\]\(#[^)]+\)\s*\|/.test(line));
+    found.push({ header, rows, compact, linked });
     i = j;
   }
   return found;
@@ -113,16 +115,43 @@ export function lintPage(text) {
     warnings.push(`Summary says "${SUMMARY_DEPENDENT.exec(summary)[0]}". It becomes the share card text: make it stand alone.`);
   }
 
-  // The lead comes first: no photo, stats or table above the first paragraph
+  // A collection or gallery can start directly with the answer. The text,
+  // photos and optional index inside components aren't an article's lead.
+  const entries = [...body.matchAll(/<Entry\b[\s\S]*?<\/Entry>/g)];
+  for (const [i, match] of entries.entries()) {
+    if (!/^#{2,3} +\S/m.test(match[0])) warnings.push(`Entry ${i + 1} needs a ## or ### heading for its title and jump link.`);
+    if ((match[0].match(tagPattern("Figure")) ?? []).length > 1) {
+      warnings.push(`Entry ${i + 1} has several images. Keep one identifying Figure and put other views in a separate Carousel.`);
+    }
+  }
+  const outsideDetails = body.replace(/<(Comparison|Details)\b[\s\S]*?<\/\1>/g, "");
+  const firstItem = outsideDetails.search(/<(Entry|Gallery)\b/);
+  if (firstItem >= 0) {
+    const opening = outsideDetails.slice(0, firstItem).replace(/^import .+$/gm, "").trim();
+    if (/<StatGrid\b/.test(opening) || opening.split(/\s+/).length > 65) {
+      warnings.push("The opening may bury the first item. Keep the verdict and one short scope line. Move supporting stats or scoring notes into the comparison.");
+    }
+  }
+  if (entries.length >= 3 && tables(outsideDetails).some(({ linked, header, rows }) =>
+    linked && rows.length === entries.length && isRanking(header, rows))) {
+    warnings.push("A jump table repeats the entries. Put it in <Comparison summary=\"Compare the choices\"> or omit it. Keep primary decision tables visible.");
+  }
+  for (const tag of body.match(tagPattern("Comparison")) ?? []) {
+    if (!readAttrs(tag).summary && !/\bsummary\s*=\s*\{/.test(tag)) {
+      warnings.push('Give <Comparison> a specific summary, e.g. summary="Compare all 12 books by score".');
+    }
+  }
+
+  // Article lead first. No photo, stats or table above the first paragraph.
   // Each component block counts as one line, so text inside a Callout or Details is never taken for the lead.
   const blocks = body
-    .replace(/<(Callout|Details|StatGrid|Carousel|Table|Sources|Tabs)\b[\s\S]*?<\/\1>/g, "<$1 />")
+    .replace(/<(Callout|Details|StatGrid|Carousel|Table|Sources|Tabs|Comparison|Entry|Gallery)\b[\s\S]*?<\/\1>/g, "<$1 />")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && !/^import\s/.test(line) && !/^export\s/.test(line));
   // The lead: the first plain paragraph (not a heading, list, table, quote or component). Bold openers count.
   const isParagraph = (line) => /^\*\*/.test(line) || /^[^<#|>\-*+\d!\[{}]/.test(line) || /^\d+[^.\d)]/.test(line);
-  const lead = blocks.findIndex(isParagraph);
+  const lead = blocks.findIndex((line) => isParagraph(line) || /^<(Entry|Gallery)\b/.test(line));
   const early = new Set();
   for (const line of lead < 0 ? blocks : blocks.slice(0, lead)) {
     const what = /^<(Figure|StatGrid|Carousel)\b/.exec(line)?.[1] ?? (/^\|/.test(line) ? "A table" : null);
@@ -181,7 +210,7 @@ export function lintPage(text) {
       warnings.push(`Table "${label}" starts with a rank column. Put the name first ("1. Name").`);
     }
     const cells = table.rows.flat();
-    if (!table.compact && table.header.length >= 4 && cells.length && cells.every((c) => c.length <= COMPACT_CELL_MAX)) {
+    if (!table.compact && table.header.length === 4 && cells.length && cells.every((c) => c.length <= COMPACT_CELL_MAX)) {
       warnings.push(`Table "${label}" has ${table.header.length} columns of short cells. Wrap it in <Table compact> so it fits phones.`);
     }
   }

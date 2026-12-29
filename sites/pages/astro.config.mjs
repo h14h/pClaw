@@ -2,10 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { satteri } from "@astrojs/markdown-satteri";
 import mdx from "@astrojs/mdx";
 import svelte from "@astrojs/svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "astro/config";
+import { collectionLayout } from "./lib/collection-layout.mjs";
 
 // `page build` passes everything below as PAGES_* variables; the config file covers running astro by hand.
 function readConfigFile() {
@@ -55,7 +57,7 @@ export default defineConfig({
   base,
   trailingSlash: "always",
   publicDir: join(brandDir, "public"),
-  integrations: [mdx(), svelte()],
+  integrations: [mdx({ processor: satteri({ mdastPlugins: [collectionLayout] }) }), svelte()],
   markdown: {
     shikiConfig: {
       themes: {

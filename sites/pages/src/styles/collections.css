@@ -1,0 +1,315 @@
+/* One left edge across the masthead, report and footer. Only the elements
+   that need the extra space get it. The normal reading measure stays 44rem. */
+@layer components {
+  .page-shell {
+    --page-width: 48rem;
+    --divider: --alpha(var(--color-stone-950) / 10%);
+
+    @variant dark {
+      --divider: --alpha(var(--color-white) / 10%);
+    }
+
+    &:has(article > .entry) {
+      --page-width: 64rem;
+    }
+
+    &:has(article > .gallery, article > :is(.table-block, .table-compact) th:nth-child(4)) {
+      --page-width: 70rem;
+    }
+  }
+
+  article.prose > :where(p, ol, ul, blockquote, figure, .callout, .carousel, pre),
+  .comparison > p,
+  #sources > div:last-child {
+    max-width: 44rem;
+  }
+
+  /* One short row instead of a second list of every heading. A generated
+     summary keeps the original, linkable Markdown heading inside it. */
+  .comparison {
+    border-block: 1px solid var(--divider);
+
+    & > summary {
+      min-height: --spacing(12);
+      padding-block: --spacing(2.5);
+      cursor: pointer;
+      font-weight: var(--font-weight-medium);
+      color: var(--color-accent);
+      overflow-wrap: anywhere;
+
+      @variant dark {
+        color: var(--color-accent-dark);
+      }
+
+      @variant hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      &:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+    }
+
+    & > * + * {
+      margin-top: --spacing(4);
+    }
+
+    & > :last-child {
+      margin-bottom: --spacing(5);
+    }
+  }
+
+  /* The report header already owns the line above the first disclosure. */
+  .comparison:first-child {
+    border-top: 0;
+  }
+
+  .prose .comparison [data-compact-num]:not(:first-child, [align]) {
+    text-align: right;
+  }
+
+  @media (pointer: fine) {
+    .prose .comparison :is(th, td) {
+      padding-block: --spacing(1.5);
+    }
+  }
+
+  @media (pointer: coarse) {
+    .prose .comparison tbody th:has(> a:only-child) {
+      padding-block: 0;
+      vertical-align: middle;
+    }
+
+    .prose .comparison tbody th > a:only-child {
+      display: flex;
+      min-height: --spacing(12);
+      align-items: center;
+    }
+  }
+
+  .prose .comparison > summary :is(h2, h3) {
+    display: inline;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    &::before { content: none; }
+  }
+
+  .prose > .comparison + h2 {
+    margin-top: --spacing(6);
+    padding-top: 0;
+    border: 0;
+    &::before { content: none; }
+  }
+
+  .prose > .entry + .entry {
+    margin-top: --spacing(7);
+    border-top: 1px solid var(--divider);
+    padding-top: --spacing(7);
+  }
+
+  .entry-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: --spacing(3) --spacing(4);
+    align-items: start;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+
+    &:has(> figure) {
+      grid-template-columns: clamp(4.75rem, 25cqi, 7rem) minmax(0, 1fr);
+    }
+
+    & > header {
+      grid-column: -2 / -1;
+      grid-row: 1;
+    }
+
+    & > header > p {
+      margin-top: --spacing(1);
+      color: var(--color-stone-600);
+      line-height: --spacing(6);
+
+      @variant dark {
+        color: var(--color-stone-400);
+      }
+
+      @variant sm {
+        font-size: var(--text-sm);
+        line-height: --spacing(5);
+      }
+    }
+
+    & > .entry-score {
+      grid-column: -2 / -1;
+      grid-row: 2;
+      align-self: start;
+    }
+
+    & > div {
+      grid-column: 1 / -1;
+    }
+
+    & > div > * + * {
+      margin-top: --spacing(3);
+    }
+  }
+
+  .prose .entry-layout > header > :is(h2, h3) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font-size: var(--text-xl);
+    font-weight: var(--font-weight-semibold);
+    line-height: var(--text-xl--line-height);
+    text-wrap: pretty;
+    &::before { content: none; }
+  }
+
+  .prose .entry-layout .entry-ratings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: --spacing(1) --spacing(5);
+    padding-top: 0;
+    border: 0;
+    text-wrap: pretty;
+
+    & > dt {
+      display: flex;
+      justify-content: space-between;
+      gap: --spacing(3);
+      align-items: baseline;
+    }
+
+    & > dt > span {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    @container (width < 46rem) {
+      & > dt:not(:first-child) {
+        margin-top: --spacing(2);
+      }
+    }
+
+    @container (width >= 46rem) {
+      grid-template-columns: fit-content(40%) minmax(0, 1fr);
+      row-gap: --spacing(2);
+      font-size: var(--text-sm);
+      line-height: --spacing(6);
+    }
+  }
+
+  /* Keep captions out of thumbnail-width columns on phones. */
+  @container (width < 36rem) {
+    .entry-layout {
+      & > figure {
+        display: contents;
+      }
+
+      & > figure > .figure-frame {
+        grid-column: 1;
+        grid-row: 1;
+        width: min(100%, calc(11rem * var(--figure-ratio, 1)));
+      }
+
+      &:has(.entry-score) > figure > .figure-frame {
+        grid-row-end: 3;
+      }
+
+      & > figure > figcaption {
+        grid-column: 1 / -1;
+      }
+
+      & .figure-zoom-icon {
+        width: --spacing(6);
+        height: --spacing(6);
+        top: --spacing(1);
+        right: --spacing(1);
+      }
+    }
+  }
+
+  /* At reading width, let the cover sit beside both title and copy. */
+  @container (width >= 36rem) {
+    .entry-layout {
+      column-gap: --spacing(7);
+      grid-template-columns: 0 minmax(0, 1fr) auto;
+      grid-template-rows: auto 1fr;
+
+      &:has(> figure) {
+        grid-template-columns: clamp(9rem, 19cqi, 11rem) minmax(0, 1fr) auto;
+      }
+
+      & > figure {
+        grid-column: 1;
+        grid-row: 1 / 3;
+        max-width: min(100%, calc(17rem * var(--figure-ratio, 1)));
+      }
+
+      & > header {
+        grid-column: 1 / -1;
+      }
+
+      &:has(> .entry-score) > header {
+        grid-column-end: -2;
+      }
+
+      & > .entry-score {
+        grid-column: -2 / -1;
+        grid-row: 1;
+        text-align: right;
+      }
+
+      & > div {
+        grid-row: 2;
+        max-width: 46rem;
+      }
+
+      &:has(> figure) > :is(header, div) {
+        grid-column-start: 2;
+      }
+    }
+  }
+
+  .gallery figure {
+    max-width: min(100%, calc(21rem * var(--figure-ratio, 1)));
+  }
+}
+
+@layer utilities {
+  @container (width < 36rem) {
+    .entry-layout > figure > figcaption {
+      margin: 0;
+    }
+  }
+
+  main:has(> article > .comparison:first-child) > article {
+    margin-top: 0;
+  }
+
+  :is(.entry-layout, .gallery > div) > figure {
+    margin: 0;
+  }
+}
+
+@media print {
+  /* Keep the full ranking and its notes when there is no way to toggle it. */
+  .comparison::details-content {
+    display: block;
+    content-visibility: visible;
+  }
+
+  .comparison > summary {
+    display: block;
+    color: inherit;
+  }
+
+  .entry, .gallery figure {
+    break-inside: avoid;
+  }
+}

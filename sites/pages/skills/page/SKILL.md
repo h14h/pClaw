@@ -23,7 +23,33 @@ Do **not** build a page for single-fact lookups, quick price/availability checks
 
 ## Editorial rules: read EDITORIAL.md and `page voice` first
 
-How the page reads lives in one place: `EDITORIAL.md`, next to this file. Read it before drafting. It covers page anatomy (subtitle = verdict, lead first, stats with scope notes, one fact one home), claim precision, captions and credits, tables, callouts, and the self-check to answer before building. Then run `page voice`: it prints how this bot's pages sound. Every bot builds the same page from the same brief; only the voice differs. This file covers commands and workflow.
+How the page reads lives in one place: `EDITORIAL.md`, next to this file. Read it before drafting. Choose the layout there, then run `page voice` for this bot's writing style. All bots share these components and layout rules.
+
+## Start with the right layout
+
+Use `page init <slug> --title "..." --layout collection` for a list of recommendations. Other starter names are `comparison`, `gallery`, `itinerary` and `article` (the fallback). This sets up the draft only. The components work in any combination, including on older pages. Remove all example text and placeholder comments.
+
+For each recommendation, write this shape. Keep blank lines around Markdown. The score, metadata line and image are optional. With no image, put any metadata in the description. Use a `##` title for a standalone entry or `###` under a group heading. Paste the actual Figure from `page image`.
+
+```mdx
+## History and nonfiction
+
+<Entry score="9.5 / 10">
+
+### Boss
+
+Mike Royko · 1971 · Political biography
+
+<Figure src="img/…" alt="Cover of Boss by Mike Royko" credit="…" href="…" />
+
+Read this for a reporter's account of how Richard J. Daley ran Chicago.
+
+</Entry>
+```
+
+An optional `<Comparison summary="Compare all 16 books by score">` wraps a short scoring key and a Markdown table with links like `[Boss](#boss)`. Close it with `</Comparison>`. The template supplies the disclosure and avoids duplicate Contents. For a primary buying comparison, write the table directly. For visual examples use `<Gallery>` around multiple `<Figure />` lines.
+
+For requested ratings, end each Entry with an unordered list in the form `- **Pacing (4 / 5):** The short chapters keep the story moving.` Two or more ratings in this format align automatically. Use your own criteria and only scores you can justify.
 
 ## Directory layout
 
@@ -57,14 +83,14 @@ tags: ["hardware", "nas"]
 ---
 ```
 
-Required fields: `title`, `date` (`YYYY-MM-DD`), `summary`. Optional: `subtitle`, `updated` (`YYYY-MM-DD`), `tags` (string array). Pages with 3 or more main sections (`##` headings plus `<Sources>`) or 6 or more `##`/`###` headings automatically get Contents, `###` nested under their `##`.
+Required fields: `title`, `date` (`YYYY-MM-DD`), `summary`. Optional: `subtitle`, `updated` (`YYYY-MM-DD`), `tags` (string array). Pages with 3 or more main sections (`##` headings plus `<Sources>`) or 6 or more `##`/`###` headings automatically get Contents, unless an entry comparison already provides navigation.
 
 ## Built-in MDX components
 
 Import from `@components/mdx`:
 
 ```mdx
-import { Callout, StatGrid, Stat, Details, Sources, Tabs, Figure, Carousel } from "@components/mdx";
+import { Entry, Comparison, Gallery, Table, Callout, StatGrid, Stat, Details, Sources, Tabs, Figure, Carousel } from "@components/mdx";
 ```
 
 - `<Callout type="note" | "tip" | "warn" title="Optional heading">...</Callout>` — key takeaway or caveat (max 2-3 per page; use `warn` for unverified facts or risks).
@@ -75,14 +101,14 @@ import { Callout, StatGrid, Stat, Details, Sources, Tabs, Figure, Carousel } fro
 - `<Carousel label="Leg 2 photos: Myrdal to Flåm">` wrapping 3–6 `<Figure />` lines — swipeable photo strip (see Carousels below). No `client:load`.
 - `<Sources checked="2026-11-24">` wrapping a numbered Markdown list, one line per source: `1. [Title, Publisher](url). What it supports.` Always at the bottom.
 - Standard Markdown tables work out of the box (wrapped for mobile horizontal scroll, `tabular-nums`, row headers).
-- `<Table compact>` around a Markdown table (blank lines around the table inside) for short summary tables that must fit phones; add `Table` to the import.
+- `<Table compact>` around a Markdown table (blank lines around the table inside) for short summary tables that must fit phones. Add `Table` to the import. Use up to four columns and keep wider tables scrollable.
 - What goes in each of these, and what never does: `EDITORIAL.md`.
 
 ## Images
 
 Real images make pages much better when they show something words can't: the place, the product, the chart, the map, the logo. Use them; just never as filler.
 
-- **When:** a photo of the actual place/product/thing, a source's chart or map, an official logo for options being compared. 1–4 per page (a carousel counts as one), each next to the section it illustrates. Skip stock photos, mood images, AI art, and anything decorative.
+- **When:** a photo of the actual place/product/thing, a source's chart or map, an official logo for options being compared. For collections and galleries, use one useful image per item, even beyond four items. For articles use 1–4 (a carousel counts as one), each next to the section it illustrates. Skip stock photos, mood images, AI art, and anything decorative.
 - **Find a direct image URL** (the file itself, ending in or serving `.jpg`/`.png`/`.webp`/`.gif`/`.avif`, not the page around it):
   - the `og:image` of a source article you read (`agent-browser open <url>` then `agent-browser eval "document.querySelector('meta[property=\"og:image\"]')?.content"`);
   - Wikimedia Commons: open the file page and use the "Original file" link (`upload.wikimedia.org/...`). Originals over 5 MB get refused; use a standard-size copy instead (1280 or 1920 wide): `https://upload.wikimedia.org/wikipedia/commons/thumb/<a>/<ab>/<File>/1920px-<File>`;
@@ -126,7 +152,7 @@ Real images make pages much better when they show something words can't: the pla
 
 ## Required workflow
 
-1. **Check existing pages and write/edit factual draft**: Run `page list` first. If a page on the topic already exists (or the prompt specifies an existing slug), edit `pages/<slug>/index.mdx` in place (updating `updated: "YYYY-MM-DD"`). Otherwise scaffold with `page init <slug> --title "..."`. Save the request you were given, word for word, as `pages/<slug>/.brief.md` (a dotfile, never built); on a follow-up, append the new request to it. Draft to `EDITORIAL.md`: anatomy in order, one fact one home, ~400–900 words (max ~1,200 words for multi-claim fact-checks), `<Details>` for raw IDs/methodology, `<Sources>`, and any custom Svelte 5 island in `components/`. Answer its self-check before moving on.
+1. **Check existing pages and write/edit factual draft**: Run `page list` first. If a page on the topic already exists (or the prompt specifies an existing slug), edit `pages/<slug>/index.mdx` in place (updating `updated: "YYYY-MM-DD"`). Otherwise scaffold with `page init <slug> --title "..." --layout <name>`. Save the request you were given, word for word, as `pages/<slug>/.brief.md` (a dotfile, never built) and append follow-ups. Follow the chosen layout in `EDITORIAL.md`. Keep articles around 400–900 words (up to ~1,200 words for multi-claim fact-checks), collections as short as the requested coverage permits. Use `<Details>` for raw IDs/methodology, `<Sources>`, and any custom Svelte 5 island in `components/`. Answer the editorial self-check before moving on.
 2. **Run two-stage editorial polish**:
    ```bash
    page polish <slug>
@@ -150,7 +176,8 @@ Real images make pages much better when they show something words can't: the pla
    page preview <slug> --daemon
    ```
    Open the printed `PREVIEW_URL` in `agent-browser`:
-   - Check desktop (`1280x800`) and mobile (`390x844`) viewports for overflow, broken tables, or awkward layout.
+   - Check desktop (`1280x800`), tablet (`768x1024`) and mobile (`390x844`) for overflow, broken tables, or awkward layout. For a collection, the first title and image should be visible on the laptop. Check the longest title, score and metadata, and make sure the phone description uses the full width.
+   - Expand the comparison, follow a title, and open a cover. Confirm the correct entry, full-size image and attribution. Check touch targets, keyboard focus and readable contrast in both themes.
    - At `320` wide, check the first screen and the widest table. If an optional opening stat pushes the lead image or the first useful decision off screen, keep it only when it changes what the reader does.
    - Toggle dark mode (`#theme-toggle`) and verify contrast and custom islands look right in both light and dark themes.
    - Interact with any `<Tabs>`, `<Carousel>`, or custom Svelte island and check `agent-browser console` / `agent-browser errors` for **zero** console or CSP errors.
