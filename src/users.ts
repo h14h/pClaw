@@ -19,6 +19,8 @@ export type UserPaths = {
 	inbox: string;
 	voice: string;
 	location: string;
+	/** How much they want to hear from the bot unasked (src/outreach.ts). */
+	outreachSettings: string;
 };
 
 const SAFE_USER_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -130,6 +132,7 @@ export class UserRegistry {
 			inbox: join(dir, "inbox"),
 			voice: join(dir, "voice"),
 			location: join(dir, "location.json"),
+			outreachSettings: join(dir, "outreach.json"),
 		};
 	}
 

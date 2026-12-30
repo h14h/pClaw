@@ -89,7 +89,7 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 | `statusModel` | `PCLAW_STATUS_MODEL` | `lfm3` |
 | `mcpServers` | | unset (connected apps; see below) |
 | `protonMail` | | unset (a Proton mailbox; see below) |
-| `outreach` | | watching only, `[22, 8]`, 6 a day (see below) |
+| `outreach` | | see [Messages nobody asked for](#messages-nobody-asked-for) |
 | `dashboardUrl` | | `t3RedirectUri`'s site, then this machine |
 | `decisionHoldout` | | `0.2` (share of decisions logged but not shown) |
 | `dashboardPort` | `PCLAW_DASHBOARD_PORT` | `7421` |
@@ -122,7 +122,9 @@ Restart pclaw, then open `/connect/monarch` on the dashboard to sign in. pclaw o
 
 When a follow-up comes due and pclaw decides there's nothing to say, nothing goes out, including anything it wrote while checking. Each one is logged in `~/.pclaw/outreach.jsonl` with whether it was asked for, how it ended, and whether it repeated something from the last 20 hours. The log has no message text. `pnpm outreach` sums it up.
 
-There are also limits on the ones that were pclaw's own idea: quiet hours and how many a day in one conversation. They only log what they would have held until you turn them on with `"outreach": { "enforce": true, "quietHours": [22, 8], "perDay": 6 }`. Held ones wait until they fit. Reminders someone asked for are never held.
+How much pclaw may say unasked is a level: `replies`, `offers` (it can offer to check back), or `check-ins` (it can check in on its own). You set where people start and the most they can choose, and each person changes theirs, their quiet hours, and topics to leave alone by telling it in a DM. With one owner the default is `check-ins`, and with several users it's `offers`. Reminders someone asked for go out at every level. [docs/proactivity.md](docs/proactivity.md) has the whole model and how to tune it.
+
+The bot's own quiet hours and daily limit only log what they would have held until you turn them on with `"outreach": { "enforce": true, "quietHours": [22, 8], "perDay": 6 }`.
 
 This covers follow-ups only. Results from work someone asked for go out as they always have, and so does the result when a follow-up hands work to an agent.
 

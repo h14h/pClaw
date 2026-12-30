@@ -27,7 +27,7 @@ type Expect = {
 	maxChars?: number;
 	judge?: boolean;
 };
-type Case = { id: string; message: string; raw?: boolean; t3Down?: boolean; tags: string[]; expect: Expect };
+type Case = { id: string; message: string; raw?: boolean; t3Down?: boolean; checkIns?: import("./outreach.ts").PersonalOutreach; tags: string[]; expect: Expect };
 type Run = { id: string; run: number; ok: boolean; failures: string[]; tools: string[]; reply: string; ms: number; outputTokens: number; judge?: { score: number; why: string } };
 
 const home = join(homedir(), ".pclaw");
@@ -56,12 +56,13 @@ const { metaProvider } = await import("@earendil-works/pi-ai/providers/meta");
 const { AssistantEntry, LiveDoc } = await import("@earendil-works/pi-durable");
 const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
 const { openAgent } = await import("./agent.ts");
-const { loadConfig } = await import("./config.ts");
+const { loadConfig, paths } = await import("./config.ts");
 const { T3Down } = await import("./t3-client.ts");
 const { FileCredentialStore } = await import("./credentials.ts");
 const { decisionClient } = await import("./decisions.ts");
 const { JobStore } = await import("./extensions/jobs.ts");
 const { Notes } = await import("./extensions/notes.ts");
+const { OutreachSettings } = await import("./outreach.ts");
 const { listProfiles, loadProfile, registerProfiles } = await import("./profiles.ts");
 type JobBackend = import("./extensions/jobs.ts").JobBackend;
 
@@ -161,6 +162,7 @@ for (let run = 0; run < runs; run++) {
 	for (const each of cases) {
 		// Every case starts from the same notes, or one that saves something changes the next pass.
 		writeFileSync(notes, startingNotes);
+		new OutreachSettings(paths.outreachSettings).write(each.checkIns ?? {});
 		t3Down = each.t3Down === true;
 		const conversation = await agent.conversationFor(`discord:channel:eval-${run}-${each.id}`, context);
 		const started = performance.now();
@@ -183,6 +185,8 @@ for (let run = 0; run < runs; run++) {
 			if (message.errorMessage !== undefined) error = message.errorMessage;
 			for (const part of message.content) {
 				if (part.type === "toolCall") tools.push(part.name === "start_job" && part.arguments?.background === true ? "start_job(bg)" : part.name!);
+				// Named twice, so a case can ask about any follow-up or only the bot's own ideas.
+				if (part.type === "toolCall" && part.name === "follow_up" && part.arguments?.asked === false) tools.push("follow_up(own idea)");
 				if (part.type === "text" && part.text?.trim()) said.push(part.text.trim());
 			}
 		}

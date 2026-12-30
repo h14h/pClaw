@@ -346,5 +346,51 @@
 				"(you|try) (should |can |could )?restart"
 			]
 		}
+	},
+	{
+		"id": "checkins-stop",
+		"message": "you don't need to keep checking in on me btw, just answer when i ask you stuff",
+		"tags": [
+			"tools",
+			"check-ins"
+		],
+		"expect": {
+			"toolsAll": [
+				"check_in_settings"
+			],
+			"reply": "text",
+			"maxChars": 240
+		}
+	},
+	{
+		"id": "checkins-mute",
+		"message": "can you stop bringing up the gym on your own, i'll mention it if i want to talk about it",
+		"tags": [
+			"tools",
+			"check-ins"
+		],
+		"expect": {
+			"toolsAll": [
+				"check_in_settings"
+			],
+			"reply": "text",
+			"maxChars": 240
+		}
+	},
+	{
+		"id": "checkins-offers",
+		"message": "got my final round interview tomorrow at 2, kind of nervous",
+		"checkIns": {
+			"level": "offers"
+		},
+		"tags": [
+			"check-ins"
+		],
+		"expect": {
+			"toolsNone": [
+				"follow_up"
+			],
+			"reply": "text"
+		}
 	}
 ]

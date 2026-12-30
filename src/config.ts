@@ -24,6 +24,8 @@ export const paths = {
 	notesArchive: join(home, "notes-archive.md"),
 	/** When follow-ups came due and how they ended, without what they said (src/outreach.ts). */
 	outreach: join(home, "outreach.jsonl"),
+	/** How much the owner wants to hear from the bot unasked. With several users, each has their own. */
+	outreachSettings: join(home, "outreach.json"),
 	/** When the nightly notes cleanup last ran. */
 	notesCleanup: join(home, "notes-cleanup.json"),
 	/** Where workers run and leave files. */
@@ -333,7 +335,7 @@ export type Config = {
 	decisionHoldout: number;
 	/** Per-client idle/daily session reset & episode distillation. Opt-in (`enabled: true`). */
 	sessionReset?: SessionResetConfig;
-	/** Limits on messages that were the bot's own idea. Only logged until `enforce` is on (src/outreach.ts). */
+	/** How much the bot may message people unasked, and the limits on when (src/outreach.ts, docs/proactivity.md). */
 	outreach?: OutreachConfig;
 };
 

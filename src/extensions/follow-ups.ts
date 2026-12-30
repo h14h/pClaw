@@ -56,13 +56,26 @@ export function wakeMessage(note: string, at: number, timeZone: string): string 
 /** A hint for a follow-up that came due, or nothing. */
 export type FollowUpGuide = (id: string, note: string, timeZone?: string) => Promise<string | undefined>;
 
-/** Asked when a follow-up comes due; a time means wait until then and ask again. See src/outreach.ts. */
-export type FollowUpGate = (item: { id: string; conversation: string; asked?: boolean | undefined; timeZone: string }) => number | undefined;
+/** What someone gets unasked. See src/outreach.ts; without this there are no limits. */
+export type FollowUpLimits = {
+	/** Why the bot can't schedule a check-in of its own here, or nothing if it can. */
+	refusal(read: DocumentReader, conversationId: ConversationId, context: Context): Promise<string | undefined>;
+	/**
+	 * Asked when one comes due. `until` means wait and ask again, `drop` that it's no longer wanted, and `avoid` is what
+	 * they don't want brought up.
+	 */
+	due(
+		item: { id: string; asked?: boolean | undefined; timeZone: string },
+		read: DocumentReader,
+		conversationId: ConversationId,
+		context: Context,
+	): Promise<{ until?: number; drop?: true; avoid?: string[] }>;
+};
 
 /** Names one firing of a follow-up. Its reply is matched back to it by this. */
 export const FOLLOW_UP_REQUEST = "follow-up:";
 
-export function followUpTask(timeZoneOrResolver: string | TimeZoneResolver, guide?: FollowUpGuide, gate?: FollowUpGate) {
+export function followUpTask(timeZoneOrResolver: string | TimeZoneResolver, guide?: FollowUpGuide, limits?: FollowUpLimits) {
 	const resolveTz: TimeZoneResolver =
 		typeof timeZoneOrResolver === "function" ? timeZoneOrResolver : async () => timeZoneOrResolver;
 
@@ -84,31 +97,40 @@ export function followUpTask(timeZoneOrResolver: string | TimeZoneResolver, guid
 			fire: async (task, runtime, context) => {
 				const item = (await runtime.snapshot(FollowUps, runtime.conversationId, context))?.items[task.id];
 				const tz = await resolveTz(runtime, runtime.conversationId, context);
+				let dropped = false;
 				if (item !== undefined) {
 					const id = `${FOLLOW_UP_REQUEST}${task.id}:${item.dueAt}`;
-					const until = gate?.({ id, conversation: String(runtime.conversationId), asked: item.asked, timeZone: tz });
+					const verdict = await limits?.due({ id, asked: item.asked, timeZone: tz }, runtime, runtime.conversationId, context);
+					const until = verdict?.until;
 					if (until !== undefined) {
 						await runtime.commit(() => ({ status: "sleeping", until, checkpoint: { phase: "fire", heldUntil: until } }), context);
 						return;
 					}
-					const at = Math.max(item.dueAt, task.state.checkpoint.heldUntil ?? 0);
-					const conversation = await runtime.conversation(runtime.conversationId, context);
-					const hint = await guide?.(id, item.note, tz);
-					await conversation?.submit(
-						{
-							type: "input",
-							content: hint === undefined ? wakeMessage(item.note, at, tz) : `${wakeMessage(item.note, at, tz)}\n${hint}`,
-							whenBusy: "followUp",
-							// A restart between submitting and committing must not deliver it twice.
-							requestId: id,
-						},
-						context,
-					);
+					dropped = verdict?.drop === true;
+					if (!dropped) {
+						const at = Math.max(item.dueAt, task.state.checkpoint.heldUntil ?? 0);
+						const conversation = await runtime.conversation(runtime.conversationId, context);
+						const avoid = verdict?.avoid ?? [];
+						const extra = [
+							...(item.asked === false && avoid.length > 0 ? [`They asked you not to bring these up: ${avoid.join("; ")}. If this is about one of them, reply NO_REPLY.`] : []),
+							...[await guide?.(id, item.note, tz)].filter((hint) => hint !== undefined),
+						];
+						await conversation?.submit(
+							{
+								type: "input",
+								content: [wakeMessage(item.note, at, tz), ...extra].join("\n"),
+								whenBusy: "followUp",
+								// A restart between submitting and committing must not deliver it twice.
+								requestId: id,
+							},
+							context,
+						);
+					}
 				}
 				await runtime.commit(async (tx) => {
 					const doc = await tx.doc(FollowUps, runtime.conversationId);
 					const current = doc.items[task.id];
-					if (current?.repeat !== undefined) {
+					if (current?.repeat !== undefined && !dropped) {
 						current.dueAt = nextOccurrence(current.dueAt, current.repeat, tz);
 						return { status: "running", checkpoint: { phase: "wait" } };
 					}
@@ -151,11 +173,11 @@ export function followUpsExtension(
 	timeZoneOrResolver: string | TimeZoneResolver,
 	now: () => number = Date.now,
 	guide?: FollowUpGuide,
-	gate?: FollowUpGate,
+	limits?: FollowUpLimits,
 ) {
 	const resolveTz: TimeZoneResolver =
 		typeof timeZoneOrResolver === "function" ? timeZoneOrResolver : async () => timeZoneOrResolver;
-	const FollowUp = followUpTask(resolveTz, guide, gate);
+	const FollowUp = followUpTask(resolveTz, guide, limits);
 	const extension = defineExtension({
 		name: "pclaw.follow-ups",
 		tasks: [FollowUp],
@@ -174,14 +196,16 @@ export function followUpsExtension(
 						description: "What to follow up on, with enough context that it makes sense days from now.",
 					}),
 					repeat: opt(union([lit("daily"), lit("weekly")])),
-					asked: opt(bool({ description: "true when they asked for this reminder or check, false when it's your own idea." })),
+					asked: bool({ description: "true when they asked for this reminder or check, or said yes when you offered it. false when it's your own idea." }),
 				}, { open: true }),
 				execute: async (args, api, context) => {
 					const dueAt = Date.parse(args.at);
 					if (Number.isNaN(dueAt)) throw new Error(`Couldn't read "${args.at}" as a time. Use ISO 8601 with an offset.`);
 					if (dueAt < now() - 60_000) throw new Error(`${args.at} is in the past.`);
 					const tz = await resolveTz(api, api.conversationId, context);
-					const item: FollowUpItem = { note: args.note, dueAt, ...(args.repeat === undefined ? {} : { repeat: args.repeat }), ...(args.asked === undefined ? {} : { asked: args.asked }) };
+					const refusal = args.asked ? undefined : await limits?.refusal(api, api.conversationId, context);
+					if (refusal !== undefined) return text(refusal);
+					const item: FollowUpItem = { note: args.note, dueAt, asked: args.asked, ...(args.repeat === undefined ? {} : { repeat: args.repeat }) };
 					const id = await api.commit((tx) => addFollowUp(tx, FollowUp, api.conversationId, item), context);
 					const repeat = args.repeat === undefined ? "" : `, repeating ${args.repeat}`;
 					return text(`Scheduled for ${stamp(dueAt, tz)}${repeat}. id: ${id}`);
@@ -200,7 +224,7 @@ export function followUpsExtension(
 						items
 							.map(([id, item]) => {
 								const repeat = item.repeat === undefined ? "" : ` (${item.repeat})`;
-								return `${id}: ${stamp(item.dueAt, tz)}${repeat}: ${item.note}`;
+								return `${id}: ${stamp(item.dueAt, tz)}${repeat}${item.asked === false ? " (your own idea)" : ""}: ${item.note}`;
 							})
 							.join("\n"),
 					);

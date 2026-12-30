@@ -21,6 +21,7 @@ import { type StatusLines, statusLines } from "./status-lines.ts";
 import { type Config, isPagesEnabled, isT3Enabled, paths, resolvePagesDir } from "./config.ts";
 import { episodesExtension } from "./extensions/episodes.ts";
 import { filesExtension, FileSenders } from "./extensions/files.ts";
+import { type AudienceResolver, checkInsExtension } from "./extensions/check-ins.ts";
 import { addFollowUp, FOLLOW_UP_REQUEST, followUpsExtension, nextWeekday, type TimeZoneResolver } from "./extensions/follow-ups.ts";
 import { googleExtension } from "./extensions/google.ts";
 import { protonExtension } from "./extensions/proton.ts";
@@ -35,7 +36,7 @@ import { createJobs, type GuideInput, JobStore, type Jobs, t3Backend } from "./e
 import { type McpApps, mcpApps } from "./extensions/mcp.ts";
 import { t3Extension } from "./extensions/t3.ts";
 import { GoogleWorkspaceClient } from "./google.ts";
-import { Outreach } from "./outreach.ts";
+import { Outreach, OutreachSettings } from "./outreach.ts";
 import { ProtonMail } from "./proton.ts";
 import {
 	type Decisions,
@@ -55,7 +56,7 @@ import { stamp } from "./time.ts";
 import type { WorkerItem } from "./dashboard/types.ts";
 import { workerItems } from "./dashboard/views.ts";
 import { prepareWorkspace, type WorkerOptions, workerOptions, Workers, workersExtension } from "./extensions/workers.ts";
-import { UserRegistry } from "./users.ts";
+import { isGroupAddress, UserRegistry } from "./users.ts";
 import { combineGuidance, readForWorkers } from "./worker-intent.ts";
 import { ProgressSurfaces } from "./worker-progress.ts";
 
@@ -443,7 +444,24 @@ export async function openAgent(
 			breaker,
 			...(fallback === undefined ? {} : { fallback }),
 		});
-	const outreach = new Outreach({ file: options.homeDir === undefined ? paths.outreach : join(options.homeDir, "outreach.jsonl"), config: config.outreach, now: options.now });
+	const outreach = new Outreach({
+		file: options.homeDir === undefined ? paths.outreach : join(options.homeDir, "outreach.jsonl"),
+		config: config.outreach,
+		now: options.now,
+		// Friends who only ever asked for things shouldn't start getting messages they didn't.
+		defaultLevel: users.enabled ? "offers" : "check-ins",
+	});
+	const ownerOutreach = new OutreachSettings(options.homeDir === undefined ? paths.outreachSettings : join(options.homeDir, "outreach.json"));
+	const audienceOf: AudienceResolver = async (read, conversationId, ctx) => {
+		const addr = await addressOf(read, conversationId, ctx);
+		if (!users.enabled) {
+			// A server channel is the owner's own space, since pclaw only answers them there. A Telegram group has other people.
+			return addr?.startsWith("telegram:group:") === true ? { group: true } : { settings: ownerOutreach, group: false };
+		}
+		const user = users.resolveAddress(addr);
+		return user === undefined || (addr !== undefined && isGroupAddress(addr)) ? { group: true } : { settings: new OutreachSettings(users.pathsFor(user.id).outreachSettings), group: false };
+	};
+	install(checkInsExtension(outreach, audienceOf));
 	const followUps = followUpsExtension(timeZoneResolver, options.now, async (id, note, tz) => {
 		const decided = await decisions.ask({
 			id,
@@ -455,7 +473,20 @@ export async function openAgent(
 		const guidance = followUpGuidance(decided.answers, promptResolver);
 		if (guidance !== undefined) decisions.record({ type: "guidance", id, site: "follow-up", arm: decided.arm, guidance, shown: decided.arm === "guided" });
 		return decided.arm === "guided" ? guidance : undefined;
-	}, (item) => outreach.due(item));
+	}, {
+		refusal: async (read, conversationId, ctx) => {
+			const { settings, group } = await audienceOf(read, conversationId, ctx);
+			const level = outreach.levelFor(settings?.read(), group);
+			if (level === "check-ins") return undefined;
+			return `Not scheduled: they don't get check-ins you come up with yourself. ${level === "offers" ? "You can offer it in your reply, and schedule it if they say yes." : "Let it go, and don't offer it."} If they did ask for this, call it again with asked: true.`;
+		},
+		due: async (item, read, conversationId, ctx) => {
+			const { settings, group } = await audienceOf(read, conversationId, ctx);
+			const personal = settings?.read() ?? {};
+			const verdict = outreach.due({ ...item, conversation: String(conversationId), personal, group });
+			return { ...(verdict === "drop" ? { drop: true } : verdict === undefined ? {} : { until: verdict }), ...(personal.muted === undefined ? {} : { avoid: personal.muted }) };
+		},
+	});
 	install(followUps.extension);
 	install(
 		workersExtension(workers, current, {
@@ -592,7 +623,7 @@ export async function openAgent(
 		if (latest === undefined) return false;
 		const { conversation } = latest;
 		const dueAt = nextWeekday(options.now?.() ?? Date.now(), 0, 17, config.timeZone);
-		await conversation.commit((tx) => addFollowUp(tx, followUps.task, conversation.id, { note, dueAt, repeat: "weekly" }), context);
+		await conversation.commit((tx) => addFollowUp(tx, followUps.task, conversation.id, { note, dueAt, repeat: "weekly", asked: true }), context);
 		return true;
 	}
 

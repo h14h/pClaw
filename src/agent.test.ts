@@ -262,7 +262,7 @@ test("a follow-up fires after a restart and its reply is delivered", async () =>
 	{
 		const { faux, models } = setup();
 		faux.setResponses([
-			fauxAssistantMessage(fauxToolCall("follow_up", { at: due, note: "ask how the interview went" }), {
+			fauxAssistantMessage(fauxToolCall("follow_up", { at: due, note: "ask how the interview went", asked: false }), {
 				stopReason: "toolUse",
 			}),
 			fauxAssistantMessage("good luck today"),
