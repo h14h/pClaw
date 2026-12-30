@@ -23,6 +23,7 @@ import { episodesExtension } from "./extensions/episodes.ts";
 import { filesExtension, FileSenders } from "./extensions/files.ts";
 import { addFollowUp, followUpsExtension, nextWeekday, type TimeZoneResolver } from "./extensions/follow-ups.ts";
 import { googleExtension } from "./extensions/google.ts";
+import { protonExtension } from "./extensions/proton.ts";
 import { memoryExtension } from "./extensions/memory.ts";
 import { pagesExtension } from "./extensions/pages.ts";
 import { quickSearchExtension } from "./extensions/quick-search.ts";
@@ -34,6 +35,7 @@ import { createJobs, type GuideInput, JobStore, type Jobs, t3Backend } from "./e
 import { type McpApps, mcpApps } from "./extensions/mcp.ts";
 import { t3Extension } from "./extensions/t3.ts";
 import { GoogleWorkspaceClient } from "./google.ts";
+import { ProtonMail } from "./proton.ts";
 import {
 	type Decisions,
 	decisionClient,
@@ -44,7 +46,7 @@ import {
 } from "./decisions.ts";
 import { applyProfile, loadProfile } from "./profiles.ts";
 import { createPromptResolver, type PromptResolver } from "./prompts.ts";
-import { addressOf, ConversationInfo, Routes } from "./routes.ts";
+import { addressOf, ConversationInfo, isOwnerDm, Routes } from "./routes.ts";
 import { SandboxManager } from "./sandbox.ts";
 import { SearchIndex } from "./search-index.ts";
 import { t3ModelSelection } from "./t3-client.ts";
@@ -64,6 +66,8 @@ export type Agent = {
 	apps?: McpApps;
 	/** Owner's Google Workspace client (config.googleWorkspace). Absent when unconfigured or in multi-user mode. */
 	google?: GoogleWorkspaceClient;
+	/** Owner's Proton mailbox (config.protonMail). Absent when unconfigured or in multi-user mode. */
+	proton?: ProtonMail;
 	/** Whether T3 / Jobs are enabled for this agent. */
 	t3Enabled: boolean;
 	/** Canonical multi-user registry (`users.enabled === false` in single-owner mode). */
@@ -232,6 +236,8 @@ export async function openAgent(
 		homeDir?: string;
 		/** Stand-in Google Workspace client for tests. */
 		google?: GoogleWorkspaceClient;
+		/** Stand-in Proton mailbox for tests. */
+		proton?: ProtonMail;
 		users?: UserRegistry;
 		sandboxes?: SandboxManager;
 		sshCommand?: string;
@@ -305,6 +311,16 @@ export async function openAgent(
 						})));
 	const googleExt = google === undefined ? undefined : googleExtension({ config, client: google });
 
+	const inboxDir = options.homeDir === undefined ? paths.inbox : join(options.homeDir, "inbox");
+	const proton =
+		users.enabled
+			? undefined
+			: (options.proton ??
+				(config.protonMail === undefined
+					? undefined
+					: new ProtonMail({ ...config.protonMail, file: options.homeDir === undefined ? paths.protonAuth : join(options.homeDir, "proton.json") })));
+	const protonExt = proton === undefined ? undefined : protonExtension({ config, mail: proton, inboxDir });
+
 	const workers = options.workers ?? workerOptions(config, paths, promptResolver);
 	if (users.enabled) workers.models = models;
 	if (google !== undefined) {
@@ -318,7 +334,7 @@ export async function openAgent(
 			config,
 			users,
 			defaultWorkDir: workers.cwd,
-			defaultInboxDir: options.homeDir === undefined ? paths.inbox : join(options.homeDir, "inbox"),
+			defaultInboxDir: inboxDir,
 			defaultSessionDir: workers.sessionDir,
 			...(options.sshCommand === undefined ? {} : { sshCommand: options.sshCommand }),
 			...(options.spawnFn === undefined ? {} : { spawnFn: options.spawnFn }),
@@ -594,8 +610,9 @@ export async function openAgent(
 	const appsExtension = apps?.extension();
 	if (appsExtension !== undefined) registry.install(appsExtension);
 	if (googleExt !== undefined) registry.install(googleExt.extension);
+	if (protonExt !== undefined) registry.install(protonExt);
 
-	if (hasDeferredTools || apps !== undefined || googleExt !== undefined) registerDefault(createToolSearchExtension());
+	if (hasDeferredTools || apps !== undefined || googleExt !== undefined || protonExt !== undefined) registerDefault(createToolSearchExtension());
 
 	// Opt-in per-channel extensions (e.g. future `matrix` client tools) live in the registry but are only attached
 	// to matching channel conversations via `channelAgentChange(address)`.
@@ -639,6 +656,7 @@ export async function openAgent(
 			...((channel === undefined ? undefined : channelExtMap.get(channel)) ?? []),
 			...(appsExtension !== undefined && apps?.isOwnerDm(address) === true ? [appsExtension] : []),
 			...(googleExt !== undefined && googleExt.isOwnerDm(address) === true ? [googleExt.extension] : []),
+			...(protonExt !== undefined && isOwnerDm(config, address) ? [protonExt] : []),
 		];
 		return {
 			...(removedTools.length > 0 ? { tools: { remove: removedTools } } : {}),
@@ -653,7 +671,7 @@ export async function openAgent(
 			models,
 			registry,
 			settings: {
-				...(channelExtMap.size > 0 || apps !== undefined || googleExt !== undefined ? { extensions: defaultExtensions } : {}),
+				...(channelExtMap.size > 0 || apps !== undefined || googleExt !== undefined || protonExt !== undefined ? { extensions: defaultExtensions } : {}),
 				retry: { maxRetries: 3, ...(options.retryDelayMs === undefined ? {} : { baseDelayMs: options.retryDelayMs }) },
 				toolExecution: "parallel",
 				compaction: { keepRecentTokens: config.keepRecentTokens },
@@ -781,6 +799,7 @@ export async function openAgent(
 		jobs,
 		...(apps === undefined ? {} : { apps }),
 		...(google === undefined ? {} : { google }),
+		...(proton === undefined ? {} : { proton }),
 		t3Enabled,
 		users,
 		sandboxes,

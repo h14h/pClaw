@@ -27,7 +27,7 @@ This is the big one. Most of what makes Instinct useful (checking an account, co
 
 ## 3. Gmail and Google Sheets
 
-Inbox triage (summarize, label, archive, draft replies) and invoices generated into a Sheets template. Reading and drafting run freely. Sending needs a yes.
+Inbox triage (summarize, label, archive, draft replies) and invoices generated into a Sheets template. Reading and drafting run freely. Sending needs a yes. The Proton work mailbox works the same way (`src/proton.ts`), except that it only drafts: the owner sends from Proton.
 
 ## 4. Budgeting with Monarch
 

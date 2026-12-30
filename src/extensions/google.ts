@@ -3,7 +3,7 @@ import { type ConversationId, defineExtension, defineTool, type DocumentReader, 
 import { arr, bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { type Config, dashboardUrl } from "../config.ts";
 import { GoogleSignInNeeded, type GoogleWorkspaceClient } from "../google.ts";
-import { addressOf } from "../routes.ts";
+import { addressOf, isOwnerDm as isOwnerAddress } from "../routes.ts";
 
 /**
  * Owner's Google Workspace extension for the front model (Gmail, Calendar, Drive, Sheets).
@@ -33,11 +33,7 @@ export function googleExtension(options: {
 	const { config, client } = options;
 	const connectUrl = `${dashboardUrl(config)}/connect/google`;
 
-	const isOwnerDm = (address: string | undefined) =>
-		address !== undefined &&
-		(address === "terminal" ||
-			(config.discordOwnerId !== undefined && address === `discord:dm:${config.discordOwnerId}`) ||
-			(config.telegramOwnerId !== undefined && address === `telegram:dm:${config.telegramOwnerId}`));
+	const isOwnerDm = (address: string | undefined) => isOwnerAddress(config, address);
 
 	const allowed = async (read: DocumentReader, id: ConversationId, context: Context) =>
 		isOwnerDm(await addressOf(read, id, context));

@@ -170,20 +170,30 @@ function decodeBase64Url(encoded: string): Buffer {
 	return Buffer.from(normalized + pad, "base64");
 }
 
-function stripHtml(html: string): string {
-	return html
-		.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+const ENTITIES: Record<string, string> = {
+	nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“",
+	ndash: "–", mdash: "—", hellip: "…", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™", euro: "€", pound: "£", zwnj: "", shy: "",
+};
+
+/** One pass, so text that was escaped twice is only unescaped once. */
+function decodeEntities(text: string): string {
+	return text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,8}));/gi, (whole, decimal?: string, hex?: string, name?: string) => {
+		if (name !== undefined) return ENTITIES[name.toLowerCase()] ?? whole;
+		const code = decimal === undefined ? Number.parseInt(hex!, 16) : Number(decimal);
+		return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+	});
+}
+
+export function stripHtml(html: string): string {
+	const text = html
+		.replace(/<!--[\s\S]*?-->/g, "")
+		.replace(/<(script|style|title)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
 		.replace(/<br\s*\/?>/gi, "\n")
 		.replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-		.replace(/<[^>]*>/g, " ")
-		.replace(/&nbsp;/gi, " ")
-		.replace(/&amp;/gi, "&")
-		.replace(/&lt;/gi, "<")
-		.replace(/&gt;/gi, ">")
-		.replace(/&quot;/gi, '"')
-		.replace(/&#39;/gi, "'")
-		.replace(/[ \t]+/g, " ")
-		.replace(/\n[ \t]+/g, "\n")
+		.replace(/<[^>]*>/g, " ");
+	return decodeEntities(text)
+		.replace(/[ \t\u00a0]+/g, " ")
+		.replace(/ *\n */g, "\n")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
 }

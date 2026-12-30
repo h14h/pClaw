@@ -88,6 +88,7 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 | `statusUrl` | `PCLAW_STATUS_URL` | unset (status lines for model failures are plain ones) |
 | `statusModel` | `PCLAW_STATUS_MODEL` | `lfm3` |
 | `mcpServers` | | unset (connected apps; see below) |
+| `protonMail` | | unset (a Proton mailbox; see below) |
 | `dashboardUrl` | | `t3RedirectUri`'s site, then this machine |
 | `decisionHoldout` | | `0.2` (share of decisions logged but not shown) |
 | `dashboardPort` | `PCLAW_DASHBOARD_PORT` | `7421` |
@@ -115,6 +116,29 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 Restart pclaw, then open `/connect/monarch` on the dashboard to sign in. pclaw only uses tools the app marks read-only (`allowTools` adds others by name), only in your own DMs, and keeps what it says about them out of notes, session summaries, and recall. Bots with `users` don't get apps.
 
 `edit` lets pclaw suggest changes, for apps it has a list for. So far that's Monarch: categories, tags, notes, review status, and new rules. It sends you the list with Approve and Dismiss buttons, applies exactly that when you tap Approve, checks the result, and leaves an Undo button. The model never gets the app's own editing tools, so nothing else can change. Once you've signed in with edit access, pclaw also schedules a weekly tidy-up in your DM, an ordinary follow-up you can move or cancel by asking. For reading only, leave out `edit` and use `"scope": "mcp:read"`. After changing `scope`, sign in again.
+
+### Proton Mail
+
+`"protonMail": { "address": "you@yourdomain.com" }` lets pclaw read, search, file, label, and draft in a Proton mailbox, only in your own DMs. It can't send or delete: you send drafts from Proton. What it says about your mail stays out of notes, session summaries, and recall. Bots with `users` don't get it.
+
+Proton has no mail API, so this goes through [Proton Mail Bridge](https://proton.me/mail/bridge) on the same machine, which needs a paid Proton plan. To set it up:
+
+1. Install Bridge and `pass`, then give Bridge its own keystore:
+
+   ```sh
+   export GNUPGHOME=~/.local/share/proton-bridge-keys/gnupg PASSWORD_STORE_DIR=~/.local/share/proton-bridge-keys/pass
+   mkdir -p -m 700 "$GNUPGHOME" "$PASSWORD_STORE_DIR"
+   gpg --batch --passphrase '' --quick-gen-key "Proton Bridge" ed25519 sign never
+   KEY=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+   gpg --batch --passphrase '' --quick-add-key "$KEY" cv25519 encr never
+   pass init "$KEY"
+   ```
+
+2. In the same shell, run `env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS protonmail-bridge --cli`, then `login`. Wait for the first sync. `info` shows the password Bridge made for mail apps. Then `exit`: only one Bridge can run at a time.
+3. Put that password (not your Proton one) in `~/.pclaw/proton.json`, readable only by you: `{"address": "you@yourdomain.com", "password": "..."}`.
+4. Install `deploy/proton-bridge.service` and restart pclaw.
+
+If pclaw says Bridge doesn't accept its password, or you changed your Proton password, stop `proton-bridge` and do steps 2 and 3 again.
 
 `PCLAW_HOME` moves the whole `~/.pclaw` directory.
 

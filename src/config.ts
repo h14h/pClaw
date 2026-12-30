@@ -32,6 +32,8 @@ export const paths = {
 	mcp: join(home, "mcp"),
 	/** Google Workspace OAuth tokens (Gmail, Calendar, Drive, Sheets). 0600, never shown to models. */
 	googleAuth: join(home, "google.json"),
+	/** The password Proton Mail Bridge made for pclaw. 0600, never shown to models. */
+	protonAuth: join(home, "proton.json"),
 	/** Jobs and where they stand. */
 	jobs: join(home, "jobs.json"),
 	/** Every decision-model call, what was shown, and what happened next. See docs/decision-evals.md. */
@@ -99,6 +101,13 @@ export type GoogleWorkspaceConfig = {
 	redirectUri?: string;
 	/** Optional custom OAuth scopes. Defaults to Gmail (modify), Calendar, Drive, Sheets, and userinfo.email. */
 	scopes?: string[];
+};
+
+export type ProtonMailConfig = {
+	/** The address to sign in to Bridge as. Drafts are from it. */
+	address: string;
+	/** Bridge's IMAP port. Default 1143. */
+	port?: number;
 };
 
 export type SessionResetClientConfig = {
@@ -264,6 +273,11 @@ export type Config = {
 	 * `users` is configured); tokens stay in `~/.pclaw/google.json` (0600) and never enter a model's context.
 	 */
 	googleWorkspace?: GoogleWorkspaceConfig;
+	/**
+	 * Owner's Proton mailbox, through Proton Mail Bridge on this machine (README, "Proton Mail"). Single-owner mode only.
+	 * Bridge's password stays in `~/.pclaw/proton.json` (0600) and never enters a model's context.
+	 */
+	protonMail?: ProtonMailConfig;
 	/** The dashboard's address as the owner's browser reaches it. Defaults to t3RedirectUri's site, then this machine. */
 	dashboardUrl?: string;
 	/** Let pclaw send messages into T3 threads on the owner's behalf. Off until the owner turns it on. */

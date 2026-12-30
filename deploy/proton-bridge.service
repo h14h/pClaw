@@ -1,0 +1,23 @@
+# Proton Mail Bridge for pclaw, without a desktop. Setup is in the README, "Proton Mail". Install with:
+#   cp deploy/proton-bridge.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now proton-bridge
+# Logs: journalctl --user -u proton-bridge -f
+[Unit]
+Description=Proton Mail Bridge (local IMAP for pclaw)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Its own keystore. The desktop keyring is locked until someone logs in at the machine, so Bridge couldn't start after
+# a reboot with that.
+Environment=GNUPGHOME=%h/.local/share/proton-bridge-keys/gnupg
+Environment=PASSWORD_STORE_DIR=%h/.local/share/proton-bridge-keys/pass
+UnsetEnvironment=DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+ExecStart=/usr/bin/protonmail-bridge --noninteractive
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

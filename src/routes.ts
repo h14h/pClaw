@@ -19,6 +19,16 @@ export async function addressOf(read: DocumentReader, conversationId: Conversati
 	return Object.keys(routes).find((key) => routes[key] === conversationId);
 }
 
+/** Whether an address is the owner's own DM, or the terminal on their machine. */
+export function isOwnerDm(owner: { discordOwnerId?: string; telegramOwnerId?: string }, address: string | undefined): boolean {
+	return (
+		address !== undefined &&
+		(address === "terminal" ||
+			(owner.discordOwnerId !== undefined && address === `discord:dm:${owner.discordOwnerId}`) ||
+			(owner.telegramOwnerId !== undefined && address === `telegram:dm:${owner.telegramOwnerId}`))
+	);
+}
+
 /** The app a conversation lives in: "discord", "telegram", "terminal". The part of its address before the first colon. */
 export async function channelOf(read: DocumentReader, conversationId: ConversationId, context: Context): Promise<string | undefined> {
 	const address = await addressOf(read, conversationId, context);

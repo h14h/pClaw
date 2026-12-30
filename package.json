@@ -30,6 +30,8 @@
     "@earendil-works/pi-durable": "^1.10.0",
     "@earendil-works/pi-schema": "^1.10.0",
     "discord.js": "^14.28.1",
+    "imapflow": "^2.15.3",
+    "mailparser": "^3.15.17",
     "proper-lockfile": "^4.1.2"
   },
   "devDependencies": {
