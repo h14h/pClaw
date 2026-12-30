@@ -46,6 +46,16 @@ const Delivered = defineDoc<{ last?: EntryId }>({
 });
 
 export const SILENT = "NO_REPLY";
+/** NO_REPLY as the last word, bare or in markdown. */
+const TRAILING_SILENT = /(?<![\w"'“])[`*_]*NO_REPLY[`*_]*[.\s]*$/;
+
+/** How a follow-up reads in the transcript (`wakeMessage` in src/extensions/follow-ups.ts). */
+const FOLLOW_UP = /^\[[^\]\n]*\]\n<follow-up>/;
+function isFollowUp(entry: EntryRecord): boolean {
+	const message = entry.model?.[0];
+	if (message?.role !== "user") return false;
+	return FOLLOW_UP.test(typeof message.content === "string" ? message.content : message.content.map((part) => (part.type === "text" ? part.text : "")).join(""));
+}
 
 /**
  * An `Outbox.status` that dissolves: each line goes up before the one it replaces comes down, so the chat never gaps,
@@ -64,8 +74,11 @@ export function dissolvingStatus<Id>(post: (text: string) => Promise<Id | undefi
 export type Reply =
 	/** Text written alongside tool calls, mid-run. */
 	| { kind: "interim"; text: string }
-	/** The run's answer; `text` is undefined when it's empty, and `silent` when the model chose NO_REPLY. */
-	| { kind: "final"; text?: string; silent: boolean }
+	/**
+	 * The run's answer; `text` is undefined when it's empty, and `silent` when the model chose NO_REPLY. `trailing` is
+	 * NO_REPLY after other text: silence when nobody asked, and otherwise an answer to send without it.
+	 */
+	| { kind: "final"; text?: string; silent: boolean; trailing?: true }
 	/**
 	 * A model request that failed. The harness may retry it, writing a new entry for each attempt, so this is only said
 	 * if nothing follows it before the run ends.
@@ -90,7 +103,8 @@ export function readAssistantReply(message: AssistantMessage): Reply | undefined
 		.trim();
 	if (message.stopReason === "toolUse") return { kind: "interim", text };
 	const silent = text.startsWith(SILENT);
-	return { kind: "final", ...(text === "" || silent ? {} : { text }), silent };
+	const answer = silent ? "" : text.replace(TRAILING_SILENT, "").trimEnd();
+	return { kind: "final", ...(answer === "" ? {} : { text: answer }), silent, ...(!silent && answer !== text ? { trailing: true as const } : {}) };
 }
 
 /**
@@ -99,6 +113,8 @@ export function readAssistantReply(message: AssistantMessage): Reply | undefined
  * is absent, silent, or less than half as long, appending a distinct final. Empty finals and runs ending at a tool call
  * still fall back to interim text (`delegate` ends the run as soon as the worker starts). A failed request is held
  * too: anything after it (a retry's answer, another failed attempt) replaces it, and it goes out only on `flush`.
+ *
+ * When nobody asked (`unprompted`), choosing silence means silence: what was written along the way is dropped.
  */
 export function replyCollector() {
 	let interim: string[] = [];
@@ -109,7 +125,12 @@ export function replyCollector() {
 		error = undefined;
 		return held.length === 0 ? undefined : held.join("\n\n");
 	};
-	const take = (reply: Reply): string | undefined => {
+	const take = (reply: Reply, unprompted = false): string | undefined => {
+		if (unprompted && reply.kind === "final" && (reply.silent || reply.trailing === true)) {
+			interim = [];
+			error = undefined;
+			return undefined;
+		}
 		if (reply.kind === "error") {
 			error = reply;
 			return undefined;
@@ -149,6 +170,8 @@ export async function deliver(
 		askOf?: (userEntry: EntryId) => Promise<string | undefined>;
 		/** Writes failed-request lines in the bot's voice; without it they're the plain ones. */
 		status?: StatusLines;
+		/** Told how each follow-up ended: the text that was sent, or undefined when the model stayed quiet. */
+		onFollowUp?: (userEntry: EntryId, text: string | undefined) => Promise<void>;
 	} = {},
 ): Promise<{ stop(): Promise<void> }> {
 	const conversation = await harness.conversation(conversationId, context);
@@ -161,6 +184,16 @@ export async function deliver(
 	let heldUser: EntryId | undefined;
 	/** The newest user entry seen so far in transcript order: what the next assistant entry answers. */
 	let lastUser: EntryId | undefined;
+	/** User entries that are follow-ups coming due, so what answers them wasn't asked for. */
+	const followUps = new Set<EntryId>();
+	const answering = (entry: EntryRecord | undefined) => {
+		lastUser = entry?.id;
+		if (entry !== undefined && isFollowUp(entry)) followUps.add(entry.id);
+	};
+	const followUpEnded = async (user: EntryId | undefined, text: string | undefined) => {
+		if (user === undefined || !followUps.has(user)) return;
+		await options.onFollowUp?.(user, text).catch((error: unknown) => console.warn("[pclaw] couldn't log how a follow-up ended", error));
+	};
 	const askOf = async (user: EntryId | undefined): Promise<string | undefined> => {
 		if (user === undefined || options.askOf === undefined) return undefined;
 		try {
@@ -194,6 +227,7 @@ export async function deliver(
 		try {
 			const replyTo = await askOf(user);
 			await outbox.send(text, entry, replyTo === undefined ? undefined : { replyTo });
+			await followUpEnded(user, text);
 		} catch (error) {
 			console.error("[pclaw] delivery failed", error);
 		}
@@ -245,7 +279,9 @@ export async function deliver(
 				heldUser = user;
 			}
 			const fromHeld = reply?.kind === "final" && reply.text === undefined;
-			await send(reply === undefined ? undefined : collector.take(reply), fromHeld ? heldEntry : entry.id, fromHeld ? heldUser : user);
+			const text = reply === undefined ? undefined : collector.take(reply, user !== undefined && followUps.has(user));
+			await send(text, fromHeld ? heldEntry : entry.id, fromHeld ? heldUser : user);
+			if (reply?.kind === "final" && text === undefined) await followUpEnded(user, undefined);
 			// The retry got somewhere (an answer, or text alongside tools): the status line is done, sent or not.
 			if (reply !== undefined && reply.kind !== "error") await clearStatus();
 			await saveDelivered(entry.id);
@@ -268,7 +304,7 @@ export async function deliver(
 	const userInOrder = (entry: EntryRecord) => {
 		staleStatus();
 		flushInOrder();
-		lastUser = entry.id;
+		answering(entry);
 	};
 
 	// Attach first, then read the transcript, so nothing committed in between is missed. Entry IDs only grow, so
@@ -280,7 +316,7 @@ export async function deliver(
 			const latest = (await conversation.entries({ order: "descending" }, 1, undefined, context)).items[0];
 			if (latest === undefined) return 0;
 			const recent = (await conversation.entries({ maxEntryId: latest.id, order: "descending" }, 20, undefined, context)).items;
-			lastUser = recent.find((entry) => UserEntry.is(entry))?.id;
+			answering(recent.find((entry) => UserEntry.is(entry)));
 			const end = latest.id;
 			lastQueued = end;
 			queue = queue.then(() => saveDelivered(end));
@@ -289,7 +325,7 @@ export async function deliver(
 
 		// Seed `lastUser` from the latest user entry at or before `last` in case an assistant reply follows right after.
 		const before = (await conversation.entries({ maxEntryId: last, order: "descending" }, 20, undefined, context)).items;
-		lastUser = before.find((entry) => UserEntry.is(entry))?.id;
+		answering(before.find((entry) => UserEntry.is(entry)));
 
 		let high: number = last;
 		let cursor: Parameters<typeof conversation.entries>[2];

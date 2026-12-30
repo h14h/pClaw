@@ -21,7 +21,7 @@ import { type StatusLines, statusLines } from "./status-lines.ts";
 import { type Config, isPagesEnabled, isT3Enabled, paths, resolvePagesDir } from "./config.ts";
 import { episodesExtension } from "./extensions/episodes.ts";
 import { filesExtension, FileSenders } from "./extensions/files.ts";
-import { addFollowUp, followUpsExtension, nextWeekday, type TimeZoneResolver } from "./extensions/follow-ups.ts";
+import { addFollowUp, FOLLOW_UP_REQUEST, followUpsExtension, nextWeekday, type TimeZoneResolver } from "./extensions/follow-ups.ts";
 import { googleExtension } from "./extensions/google.ts";
 import { protonExtension } from "./extensions/proton.ts";
 import { memoryExtension } from "./extensions/memory.ts";
@@ -35,6 +35,7 @@ import { createJobs, type GuideInput, JobStore, type Jobs, t3Backend } from "./e
 import { type McpApps, mcpApps } from "./extensions/mcp.ts";
 import { t3Extension } from "./extensions/t3.ts";
 import { GoogleWorkspaceClient } from "./google.ts";
+import { Outreach } from "./outreach.ts";
 import { ProtonMail } from "./proton.ts";
 import {
 	type Decisions,
@@ -113,6 +114,8 @@ export type Agent = {
 	 * on the run still being live. Undefined for follow-ups, job updates, reactions, and the like.
 	 */
 	askOf(conversationId: ConversationId, userEntry: EntryId, context: Context): Promise<string | undefined>;
+	/** Log how a follow-up ended (`deliver`'s `onFollowUp`). */
+	followUpEnded(conversationId: ConversationId, userEntry: EntryId, text: string | undefined, context: Context): Promise<void>;
 	/** The asks of the conversation's workers that are working now, "" for one with no ask on record. */
 	activeWorkerAsks(conversationId: ConversationId, context: Context): Promise<string[]>;
 };
@@ -440,6 +443,7 @@ export async function openAgent(
 			breaker,
 			...(fallback === undefined ? {} : { fallback }),
 		});
+	const outreach = new Outreach({ file: options.homeDir === undefined ? paths.outreach : join(options.homeDir, "outreach.jsonl"), config: config.outreach, now: options.now });
 	const followUps = followUpsExtension(timeZoneResolver, options.now, async (id, note, tz) => {
 		const decided = await decisions.ask({
 			id,
@@ -451,7 +455,7 @@ export async function openAgent(
 		const guidance = followUpGuidance(decided.answers, promptResolver);
 		if (guidance !== undefined) decisions.record({ type: "guidance", id, site: "follow-up", arm: decided.arm, guidance, shown: decided.arm === "guided" });
 		return decided.arm === "guided" ? guidance : undefined;
-	});
+	}, (item) => outreach.due(item));
 	install(followUps.extension);
 	install(
 		workersExtension(workers, current, {
@@ -758,12 +762,12 @@ export async function openAgent(
 		}
 	}
 
-	/** User entry -> ask, by conversation. A placed submission never changes its entry, so results are kept. */
-	const asks = new Map<string, string | null>();
+	/** User entry -> the request that put it there, by conversation. A placed submission never changes its entry, so results are kept. */
+	const requests = new Map<string, string | null>();
 	const ASK_SCAN_LIMIT = 500;
-	async function askOf(conversationId: ConversationId, userEntry: EntryId, context: Context): Promise<string | undefined> {
+	async function requestOf(conversationId: ConversationId, userEntry: EntryId, context: Context): Promise<string | undefined> {
 		const key = `${conversationId}:${userEntry}`;
-		const known = asks.get(key);
+		const known = requests.get(key);
 		if (known !== undefined) return known ?? undefined;
 		let requestId: string | undefined;
 		let found = false;
@@ -781,10 +785,29 @@ export async function openAgent(
 		} while (!found && cursor !== undefined && scanned < ASK_SCAN_LIMIT);
 		// Not found yet could mean an entry from another conversation (a fork's parent): don't remember a miss.
 		if (!found) return undefined;
+		if (requests.size >= 2_000) requests.delete(requests.keys().next().value!);
+		requests.set(key, requestId ?? null);
+		return requestId;
+	}
+
+	const asks = new Map<string, string | null>();
+	async function askOf(conversationId: ConversationId, userEntry: EntryId, context: Context): Promise<string | undefined> {
+		const key = `${conversationId}:${userEntry}`;
+		const known = asks.get(key);
+		if (known !== undefined) return known ?? undefined;
+		const requestId = await requestOf(conversationId, userEntry, context);
+		// Unknown isn't the same as not asked, so it isn't kept.
+		if (requestId === undefined && !requests.has(key)) return undefined;
 		const ask = requestId === undefined ? undefined : await askOfRequest(harness, conversationId, requestId, context);
 		if (asks.size >= 2_000) asks.delete(asks.keys().next().value!);
 		asks.set(key, ask ?? null);
 		return ask;
+	}
+
+	/** A follow-up's reply went out, or it ended in silence. */
+	async function followUpEnded(conversationId: ConversationId, userEntry: EntryId, text: string | undefined, context: Context): Promise<void> {
+		const id = await requestOf(conversationId, userEntry, context);
+		if (id?.startsWith(FOLLOW_UP_REQUEST) === true) outreach.outcome({ id, conversation: String(conversationId) }, text);
 	}
 
 	async function activeWorkerAsks(conversationId: ConversationId, context: Context): Promise<string[]> {
@@ -824,6 +847,7 @@ export async function openAgent(
 		describe,
 		setModel,
 		askOf,
+		followUpEnded,
 		activeWorkerAsks,
 	};
 }

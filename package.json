@@ -19,6 +19,7 @@
     "evals:memory": "node src/memory-evals.ts",
     "profiles": "node src/profile-cli.ts",
     "decisions": "node src/decision-report.ts",
+    "outreach": "node src/outreach-report.ts",
     "decisions:replay": "node src/decision-replay.ts",
     "test": "PCLAW_HOME=$(mktemp -d) PCLAW_MODEL_CHOICE=$(mktemp -u) node --test 'src/**/*.test.ts'",
     "typecheck": "tsc --noEmit",

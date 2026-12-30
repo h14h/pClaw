@@ -1613,6 +1613,7 @@ export async function startTelegram(
 		const delivery = await deliver(agent.harness, conversation.id, outbox(addr, conversation), context, {
 			askOf: (userEntry) => agent.askOf(conversation.id, userEntry, context),
 			status: agent.statusLines,
+			onFollowUp: (userEntry, text) => agent.followUpEnded(conversation.id, userEntry, text, context),
 		});
 		const unsync = await syncReactions(addr, conversation);
 		deliveries.set(addr, {

@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { bool, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import {
 	type ConversationId,
 	defineDoc,
@@ -10,10 +10,11 @@ import {
 	type TaskId,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { stamp, utcOffset } from "../time.ts";
+import { offsetMinutes, stamp } from "../time.ts";
 
 export type Repeat = "daily" | "weekly";
-type FollowUpItem = { note: string; dueAt: number; repeat?: Repeat };
+/** `asked`: whether they asked for it, or it was the bot's idea. Missing on ones from before this was tracked. */
+type FollowUpItem = { note: string; dueAt: number; repeat?: Repeat; asked?: boolean };
 
 export type TimeZoneResolver = (
 	read: DocumentReader,
@@ -32,16 +33,10 @@ export const FollowUps = defineDoc<{ items: Record<string, FollowUpItem> }>({
 	checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
 
-type FollowUpState = { phase: "wait" } | { phase: "fire" };
+/** `heldUntil` is set when the limits on unasked messages made it wait past its time. */
+type FollowUpState = { phase: "wait" } | { phase: "fire"; heldUntil?: number };
 
 const DAY = 24 * 60 * 60 * 1000;
-
-function offsetMinutes(at: number, timeZone: string): number {
-	const match = /UTC([+-])(\d{2}):(\d{2})/.exec(utcOffset(at, timeZone));
-	if (match === null) return 0;
-	const minutes = Number(match[2]) * 60 + Number(match[3]);
-	return match[1] === "-" ? -minutes : minutes;
-}
 
 /** The next occurrence at the same wall-clock time, across daylight saving changes. */
 export function nextOccurrence(dueAt: number, repeat: Repeat, timeZone: string): number {
@@ -61,7 +56,13 @@ export function wakeMessage(note: string, at: number, timeZone: string): string 
 /** A hint for a follow-up that came due, or nothing. */
 export type FollowUpGuide = (id: string, note: string, timeZone?: string) => Promise<string | undefined>;
 
-export function followUpTask(timeZoneOrResolver: string | TimeZoneResolver, guide?: FollowUpGuide) {
+/** Asked when a follow-up comes due; a time means wait until then and ask again. See src/outreach.ts. */
+export type FollowUpGate = (item: { id: string; conversation: string; asked?: boolean | undefined; timeZone: string }) => number | undefined;
+
+/** Names one firing of a follow-up. Its reply is matched back to it by this. */
+export const FOLLOW_UP_REQUEST = "follow-up:";
+
+export function followUpTask(timeZoneOrResolver: string | TimeZoneResolver, guide?: FollowUpGuide, gate?: FollowUpGate) {
 	const resolveTz: TimeZoneResolver =
 		typeof timeZoneOrResolver === "function" ? timeZoneOrResolver : async () => timeZoneOrResolver;
 
@@ -84,15 +85,22 @@ export function followUpTask(timeZoneOrResolver: string | TimeZoneResolver, guid
 				const item = (await runtime.snapshot(FollowUps, runtime.conversationId, context))?.items[task.id];
 				const tz = await resolveTz(runtime, runtime.conversationId, context);
 				if (item !== undefined) {
+					const id = `${FOLLOW_UP_REQUEST}${task.id}:${item.dueAt}`;
+					const until = gate?.({ id, conversation: String(runtime.conversationId), asked: item.asked, timeZone: tz });
+					if (until !== undefined) {
+						await runtime.commit(() => ({ status: "sleeping", until, checkpoint: { phase: "fire", heldUntil: until } }), context);
+						return;
+					}
+					const at = Math.max(item.dueAt, task.state.checkpoint.heldUntil ?? 0);
 					const conversation = await runtime.conversation(runtime.conversationId, context);
-					const hint = await guide?.(`follow-up:${task.id}:${item.dueAt}`, item.note, tz);
+					const hint = await guide?.(id, item.note, tz);
 					await conversation?.submit(
 						{
 							type: "input",
-							content: hint === undefined ? wakeMessage(item.note, item.dueAt, tz) : `${wakeMessage(item.note, item.dueAt, tz)}\n${hint}`,
+							content: hint === undefined ? wakeMessage(item.note, at, tz) : `${wakeMessage(item.note, at, tz)}\n${hint}`,
 							whenBusy: "followUp",
 							// A restart between submitting and committing must not deliver it twice.
-							requestId: `follow-up:${task.id}:${item.dueAt}`,
+							requestId: id,
 						},
 						context,
 					);
@@ -143,10 +151,11 @@ export function followUpsExtension(
 	timeZoneOrResolver: string | TimeZoneResolver,
 	now: () => number = Date.now,
 	guide?: FollowUpGuide,
+	gate?: FollowUpGate,
 ) {
 	const resolveTz: TimeZoneResolver =
 		typeof timeZoneOrResolver === "function" ? timeZoneOrResolver : async () => timeZoneOrResolver;
-	const FollowUp = followUpTask(resolveTz, guide);
+	const FollowUp = followUpTask(resolveTz, guide, gate);
 	const extension = defineExtension({
 		name: "pclaw.follow-ups",
 		tasks: [FollowUp],
@@ -165,13 +174,14 @@ export function followUpsExtension(
 						description: "What to follow up on, with enough context that it makes sense days from now.",
 					}),
 					repeat: opt(union([lit("daily"), lit("weekly")])),
+					asked: opt(bool({ description: "true when they asked for this reminder or check, false when it's your own idea." })),
 				}, { open: true }),
 				execute: async (args, api, context) => {
 					const dueAt = Date.parse(args.at);
 					if (Number.isNaN(dueAt)) throw new Error(`Couldn't read "${args.at}" as a time. Use ISO 8601 with an offset.`);
 					if (dueAt < now() - 60_000) throw new Error(`${args.at} is in the past.`);
 					const tz = await resolveTz(api, api.conversationId, context);
-					const item: FollowUpItem = { note: args.note, dueAt, ...(args.repeat === undefined ? {} : { repeat: args.repeat }) };
+					const item: FollowUpItem = { note: args.note, dueAt, ...(args.repeat === undefined ? {} : { repeat: args.repeat }), ...(args.asked === undefined ? {} : { asked: args.asked }) };
 					const id = await api.commit((tx) => addFollowUp(tx, FollowUp, api.conversationId, item), context);
 					const repeat = args.repeat === undefined ? "" : `, repeating ${args.repeat}`;
 					return text(`Scheduled for ${stamp(dueAt, tz)}${repeat}. id: ${id}`);

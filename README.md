@@ -89,6 +89,7 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 | `statusModel` | `PCLAW_STATUS_MODEL` | `lfm3` |
 | `mcpServers` | | unset (connected apps; see below) |
 | `protonMail` | | unset (a Proton mailbox; see below) |
+| `outreach` | | watching only, `[22, 8]`, 6 a day (see below) |
 | `dashboardUrl` | | `t3RedirectUri`'s site, then this machine |
 | `decisionHoldout` | | `0.2` (share of decisions logged but not shown) |
 | `dashboardPort` | `PCLAW_DASHBOARD_PORT` | `7421` |
@@ -116,6 +117,14 @@ Everything model-specific lives in a folder under `profiles/`, so adding one tak
 Restart pclaw, then open `/connect/monarch` on the dashboard to sign in. pclaw only uses tools the app marks read-only (`allowTools` adds others by name), only in your own DMs, and keeps what it says about them out of notes, session summaries, and recall. Bots with `users` don't get apps.
 
 `edit` lets pclaw suggest changes, for apps it has a list for. So far that's Monarch: categories, tags, notes, review status, and new rules. It sends you the list with Approve and Dismiss buttons, applies exactly that when you tap Approve, checks the result, and leaves an Undo button. The model never gets the app's own editing tools, so nothing else can change. Once you've signed in with edit access, pclaw also schedules a weekly tidy-up in your DM, an ordinary follow-up you can move or cancel by asking. For reading only, leave out `edit` and use `"scope": "mcp:read"`. After changing `scope`, sign in again.
+
+### Messages nobody asked for
+
+When a follow-up comes due and pclaw decides there's nothing to say, nothing goes out, including anything it wrote while checking. Each one is logged in `~/.pclaw/outreach.jsonl` with whether it was asked for, how it ended, and whether it repeated something from the last 20 hours. The log has no message text. `pnpm outreach` sums it up.
+
+There are also limits on the ones that were pclaw's own idea: quiet hours and how many a day in one conversation. They only log what they would have held until you turn them on with `"outreach": { "enforce": true, "quietHours": [22, 8], "perDay": 6 }`. Held ones wait until they fit. Reminders someone asked for are never held.
+
+This covers follow-ups only. Results from work someone asked for go out as they always have, and so does the result when a follow-up hands work to an agent.
 
 ### Proton Mail
 

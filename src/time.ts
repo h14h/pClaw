@@ -29,3 +29,11 @@ export function utcOffset(at: number, timeZone: string): string {
 	if (name === undefined || name === "GMT") return "UTC+00:00";
 	return name.replace("GMT", "UTC");
 }
+
+/** The zone's offset at `at`, in minutes: -300 for UTC-05:00. */
+export function offsetMinutes(at: number, timeZone: string): number {
+	const match = /UTC([+-])(\d{2}):(\d{2})/.exec(utcOffset(at, timeZone));
+	if (match === null) return 0;
+	const minutes = Number(match[2]) * 60 + Number(match[3]);
+	return match[1] === "-" ? -minutes : minutes;
+}

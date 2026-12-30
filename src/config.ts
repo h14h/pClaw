@@ -1,3 +1,4 @@
+import type { OutreachConfig } from "./outreach.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,6 +22,8 @@ export const paths = {
 	location: join(home, "location.json"),
 	/** Notes the nightly cleanup retired or replaced, with when and why. Never shown to models. */
 	notesArchive: join(home, "notes-archive.md"),
+	/** When follow-ups came due and how they ended, without what they said (src/outreach.ts). */
+	outreach: join(home, "outreach.jsonl"),
 	/** When the nightly notes cleanup last ran. */
 	notesCleanup: join(home, "notes-cleanup.json"),
 	/** Where workers run and leave files. */
@@ -330,6 +333,8 @@ export type Config = {
 	decisionHoldout: number;
 	/** Per-client idle/daily session reset & episode distillation. Opt-in (`enabled: true`). */
 	sessionReset?: SessionResetConfig;
+	/** Limits on messages that were the bot's own idea. Only logged until `enforce` is on (src/outreach.ts). */
+	outreach?: OutreachConfig;
 };
 
 type StoredConfig = Partial<Config>;
